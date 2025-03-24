@@ -9,9 +9,9 @@
 #include <string.h>
 
 char line[100], line2[100], line3[100];
-char name[30] = "helpfiles/";
+char name[31] = "helpfiles/";
 char name2[30] = "helpfiles/";
-char tocname[20], tocname2[20];
+char tocname[21], tocname2[20];
 
 int main(int argc, char **argv) {
     FILE *in=fopen("usermanual", "r");
