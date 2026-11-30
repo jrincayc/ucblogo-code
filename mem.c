@@ -978,3 +978,97 @@ void use_reserve_tank(void) {
 void check_reserve_tank(void) {
     if (reserve_tank == NIL) fill_reserve_tank();
 }
+
+NODE *lasanstatus(NODE *args) {
+#ifdef __SANITIZE_ADDRESS__
+    return TrueName();
+#else
+    return FalseName();
+#endif
+}
+
+__attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
+#ifdef __SANITIZE_ADDRESS__
+    NODE * volatile held[16];
+    void *fake_stack;
+    void *beg0 = NULL;
+    void *end0 = NULL;
+    void *beg15 = NULL;
+    void *end15 = NULL;
+    void *real0;
+    void *real15;
+    char *first_slot;
+    char *last_slot;
+    NODE *nd;
+    FIXNUM free_count;
+    long int gc_before;
+    int i;
+    int survivors = 0;
+
+    fake_stack = __asan_get_current_fake_stack();
+    if (fake_stack == NULL)
+        return make_intnode(-2L);
+
+    for (i = 0; i < 16; i++)
+        held[i] = NIL;
+
+    real0 = __asan_addr_is_in_fake_stack(fake_stack,
+                                        (void *)&held[0],
+                                        &beg0, &end0);
+    real15 = __asan_addr_is_in_fake_stack(fake_stack,
+                                         (void *)&held[15],
+                                         &beg15, &end15);
+
+    if (real0 == NULL || real15 == NULL || beg0 != beg15 || end0 != end15)
+        return make_intnode(-2L);
+
+    first_slot = (char *)&held[0];
+    last_slot = (char *)&held[15] + sizeof(held[15]);
+    if (first_slot < (char *)beg0 || last_slot > (char *)end0)
+        return make_intnode(-2L);
+
+    free_count = 0;
+    for (nd = free_list, i = 0; nd != NIL && i < 16; nd = nd->next, i++)
+        free_count++;
+
+    if (free_count < 16) {
+        for (i = 0; i < 16 && free_count < 16; i++) {
+            if (!addseg())
+                return make_intnode(-4L);
+            free_count = 0;
+            nd = free_list;
+            while (nd != NIL && free_count < 16) {
+                free_count++;
+                nd = nd->next;
+            }
+        }
+    }
+
+    if (free_count < 16)
+        return make_intnode(-4L);
+
+    for (i = 0; i < 16; i++) {
+        held[i] = newnode(CONS);
+        if (held[i] == NIL)
+            return make_intnode(-4L);
+        held[i]->n_car = NIL;
+        held[i]->n_cdr = NIL;
+        held[i]->n_obj = NIL;
+    }
+
+    gc_before = current_gc;
+    do_gc(TRUE);
+
+    if (gc_overflow_flag || current_gc == gc_before)
+        return make_intnode(-3L);
+
+    for (i = 0; i < 16; i++) {
+        if (held[i] != NIL && nodetype(held[i]) == CONS)
+            survivors++;
+    }
+
+    return make_intnode((FIXNUM)survivors);
+#else
+    return make_intnode(-1L);
+#endif
+}
