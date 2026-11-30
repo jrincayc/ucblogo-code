@@ -95,6 +95,8 @@ PRIMTYPE prims[] = {
     {"arraytolist", 1, 1, 1, PREFIX_PRIORITY, larraytolist},
     {"array?", 1, 1, 1, PREFIX_PRIORITY, larrayp},
     {"ascii", 1, 1, 1, PREFIX_PRIORITY, lascii},
+    {"asanstatus", 0, 0, 0, PREFIX_PRIORITY, lasanstatus},
+    {"asanfakestackgc", 0, 0, 0, PREFIX_PRIORITY, lasanfakestackgc},
     {"ashift", 2, 2, 2, PREFIX_PRIORITY, lashift},
 #ifdef OBJECTS
     {"ask", 2, 2, 2, MACRO_PRIORITY, lask},
