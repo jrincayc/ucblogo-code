@@ -191,7 +191,7 @@ void delayed_int() {
 void set_bottom_stack( NODE** bottom) {
 #ifdef __SANITIZE_ADDRESS__
 	// ASAN does unholy things; see address-sanitizer.txt
-	 void** real_ptr;
+	void** real_ptr;
 	// void* fake_stack = 
 	// Theoretically ASAN can be configured not do stack checks, so check
 	// if we're using a fake stack right now.
