@@ -68,6 +68,8 @@ PRIMTYPE prims[] = {
     {"+", 1, 1, 1, PREFIX_PRIORITY + 2, ladd},
     {"-", 1, 1, 1, PREFIX_PRIORITY + 2, lsub},
     {"--", 1, 1, 1, PREFIX_PRIORITY + 4, lsub},
+    {".asanstatus", 0, 0, 0, PREFIX_PRIORITY, lasanstatus},
+    {".asanfakestackgc", 0, 0, 0, PREFIX_PRIORITY, lasanfakestackgc},
     {".defmacro", 2, 2, 2, PREFIX_PRIORITY, ldefmacro},
     {".eq", 2, 2, 2, PREFIX_PRIORITY, l_eq},
     {".macro", -1, -1, -1, PREFIX_PRIORITY, lmacro},
@@ -95,8 +97,6 @@ PRIMTYPE prims[] = {
     {"arraytolist", 1, 1, 1, PREFIX_PRIORITY, larraytolist},
     {"array?", 1, 1, 1, PREFIX_PRIORITY, larrayp},
     {"ascii", 1, 1, 1, PREFIX_PRIORITY, lascii},
-    {"asanstatus", 0, 0, 0, PREFIX_PRIORITY, lasanstatus},
-    {"asanfakestackgc", 0, 0, 0, PREFIX_PRIORITY, lasanfakestackgc},
     {"ashift", 2, 2, 2, PREFIX_PRIORITY, lashift},
 #ifdef OBJECTS
     {"ask", 2, 2, 2, MACRO_PRIORITY, lask},
