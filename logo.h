@@ -249,11 +249,15 @@ struct string_block {
 // tracked through it's complete lifecycle.
 // #define SERIALIZE_OBJECTS
 
+#ifdef SERIALIZE_OBJECTS
+typedef unsigned long long int logo_node_id_t;
+#endif
+
 typedef struct logo_node NODE;
 typedef struct logo_node {
     NODETYPES node_type;
 #ifdef SERIALIZE_OBJECTS
-    unsigned long long int id;
+    logo_node_id_t id;
 #endif
     int my_gen; /* Nodes's Generation */ /*GC*/
     int gen_age; /* How many times to GC at this generation */
