@@ -107,7 +107,7 @@ int mark_gen_gc;
 #endif
 
 #ifdef SERIALIZE_OBJECTS
-unsigned long long int next_node_id = 0;
+logo_node_id_t next_node_id = 0;
 #endif
 
 #ifdef GC_DEBUG
