@@ -111,6 +111,8 @@ extern void mark(NODE *);
 extern void gc(BOOLEAN);
 extern NODE *lgc(NODE *);
 extern NODE *lnodes(NODE *);
+extern NODE *lasanstatus(NODE *);
+extern NODE *lasanfakestackgc(NODE *);
 extern NODE *lsetsegsz(NODE *);
 extern void fill_reserve_tank(void);
 extern void use_reserve_tank(void);
