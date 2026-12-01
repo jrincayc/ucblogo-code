@@ -987,8 +987,28 @@ NODE *lasanstatus(NODE *args) {
 #endif
 }
 
+/*
+ * Diagnostic primitive .asanfakestackgc.
+ *
+ * ASAN may move local C variables into heap-backed "fake stack" frames.
+ * The array held[] below contains pointers to Logo NODEs.  Normally these
+ * pointers could keep the NODEs alive by appearing on the real C stack;
+ * with ASAN, mark_stack() must find and scan the fake frame instead.
+ *
+ * This routine first proves that held[] is entirely inside one ASAN fake
+ * frame.  It then allocates 16 CONS nodes, stores them only in held[], and
+ * runs a full GC.  The return value is the number of those 16 nodes that
+ * survived.  A setup-valid result of less than 16 exposes missed fake-frame
+ * roots.  The special negative values mean:
+ *
+ *   -1  not built with ASAN
+ *   -2  fake-stack setup failed
+ *   -3  GC did not run or overflowed
+ *   -4  unable to allocate 16 free nodes
+ */
 __attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
 #ifdef __SANITIZE_ADDRESS__
+    /* The only intended GC roots for the test nodes are held[] below. */
     NODE * volatile held[16];
     void *fake_stack;
     void *beg0 = NULL;
@@ -1005,13 +1025,19 @@ __attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
     int i;
     int survivors = 0;
 
+    /* Find ASAN's fake-stack handle for this thread. */
     fake_stack = __asan_get_current_fake_stack();
+    /* -2: ASAN is active but this thread has no fake stack handle. */
     if (fake_stack == NULL)
         return make_intnode(-2L);
 
     for (i = 0; i < 16; i++)
         held[i] = NIL;
 
+    /*
+     * Check both ends of held[].  ASAN must report the same fake frame for
+     * both endpoints, and the frame boundaries must contain every holder.
+     */
     real0 = __asan_addr_is_in_fake_stack(fake_stack,
                                         (void *)&held[0],
                                         &beg0, &end0);
@@ -1019,20 +1045,25 @@ __attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
                                          (void *)&held[15],
                                          &beg15, &end15);
 
+    /* -2: endpoints do not map to the same fake frame containing held[]. */
     if (real0 == NULL || real15 == NULL || beg0 != beg15 || end0 != end15)
         return make_intnode(-2L);
 
     first_slot = (char *)&held[0];
     last_slot = (char *)&held[15] + sizeof(held[15]);
+    /* -2: held[] is not wholly contained by the returned fake frame. */
     if (first_slot < (char *)beg0 || last_slot > (char *)end0)
         return make_intnode(-2L);
 
+    /* Make sure the segment/segments can supply 16 free NODE objects. */
     free_count = 0;
     for (nd = free_list, i = 0; nd != NIL && i < 16; nd = nd->next, i++)
         free_count++;
 
+	/* Grow free_list until free_count >= 16 */
     if (free_count < 16) {
         for (i = 0; i < 16 && free_count < 16; i++) {
+            /* -4: addseg() could not allocate another NODE segment. */
             if (!addseg())
                 return make_intnode(-4L);
             free_count = 0;
@@ -1044,11 +1075,14 @@ __attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
         }
     }
 
+    /* -4: the segment(s) still do not contain 16 free NODEs. */
     if (free_count < 16)
         return make_intnode(-4L);
 
+    /* Allocate the 16 nodes and place only held[] pointers to them. */
     for (i = 0; i < 16; i++) {
         held[i] = newnode(CONS);
+        /* -4: allocation failed before all 16 test NODEs existed. */
         if (held[i] == NIL)
             return make_intnode(-4L);
         held[i]->n_car = NIL;
@@ -1056,19 +1090,24 @@ __attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
         held[i]->n_obj = NIL;
     }
 
+    /* Force a full collection and count the nodes still reachable through held[]. */
     gc_before = current_gc;
     do_gc(TRUE);
 
+    /* -3: GC overflowed or did not advance, so the survivor count is not meaningful. */
     if (gc_overflow_flag || current_gc == gc_before)
         return make_intnode(-3L);
 
+	/* Count survivors */
     for (i = 0; i < 16; i++) {
         if (held[i] != NIL && nodetype(held[i]) == CONS)
             survivors++;
     }
 
+    /* 0 through 16: number of isolated NODEs that survived the full GC. */
     return make_intnode((FIXNUM)survivors);
 #else
+    /* -1: this executable was not built with ASAN. */
     return make_intnode(-1L);
 #endif
 }
