@@ -36,7 +36,9 @@ workstation capture or frozen-`wasm` PNG is substituted.
 
 No HTML-string/literal-markup PNG belongs in the PR 1 baseline set.
 
-`diagnostics/example-graphics-shapes-diff.png` is a review example generated
+`diagnostics/example-graphics-shapes-invalid.png` and
+`diagnostics/example-graphics-shapes-diff.png` are a review example generated
 by adding one small colored line to a copy of the Graphics shapes baseline and
-running `wx_smoke.compare_screenshots`. It demonstrates a rejected
-`0.016276%` visual change and is not a baseline or a passing expected capture.
+running `wx_smoke.compare_screenshots`. They show the rejected input and its
+amplified `0.016276%` visual diff. Neither is a baseline or a passing expected
+capture.
