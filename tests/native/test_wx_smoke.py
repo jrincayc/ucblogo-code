@@ -422,6 +422,14 @@ class WxSmokeReportTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 wx_smoke.prepare_report_directory(output)
 
+            dangling_output = root / "dangling-output"
+            dangling_output.mkdir()
+            (dangling_output / "console.log").symlink_to(
+                root / "missing-console.log"
+            )
+            with self.assertRaises(RuntimeError):
+                wx_smoke.prepare_report_directory(dangling_output)
+
     def test_main_rejects_symlinked_output_before_resolving_it(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -435,6 +443,30 @@ class WxSmokeReportTests(unittest.TestCase):
                 sys,
                 "argv",
                 ["wx_smoke.py", str(executable), str(linked_output)],
+            ), mock.patch.object(
+                os,
+                "access",
+                return_value=True,
+            ):
+                self.assertEqual(wx_smoke.main(), 2)
+
+    def test_main_rejects_symlinked_intermediate_component(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outside = root / "outside"
+            outside.mkdir()
+            intermediate = root / "intermediate"
+            intermediate.symlink_to(outside, target_is_directory=True)
+            executable = root / "ucblogo"
+            executable.touch(mode=0o700)
+            with mock.patch.object(
+                sys,
+                "argv",
+                [
+                    "wx_smoke.py",
+                    str(executable),
+                    str(intermediate / "report"),
+                ],
             ), mock.patch.object(
                 os,
                 "access",
@@ -561,6 +593,20 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                         ":91",
                         {"HOME": directory},
                     )
+
+    def test_xauthority_rejects_symlink_target(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "authority-target"
+            target.touch()
+            authority = root / "Xauthority"
+            authority.symlink_to(target)
+            with self.assertRaises(wx_smoke.XvfbStartError):
+                wx_smoke.create_xauthority(
+                    authority,
+                    ":91",
+                    {"HOME": directory},
+                )
 
     def test_start_xvfb_uses_auth_and_propagates_environment(self) -> None:
         process = mock.Mock(pid=123, returncode=None)
