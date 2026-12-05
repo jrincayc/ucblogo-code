@@ -362,9 +362,21 @@ def create_xauthority(
         raise XvfbStartError(
             "could not create Xauthority parent: %s" % error
         ) from error
-    existed = authority_path.exists()
-    flags = os.O_WRONLY | os.O_NOFOLLOW
-    if existed:
+    try:
+        existing = authority_path.lstat()
+    except FileNotFoundError:
+        existing = None
+    except OSError as error:
+        raise XvfbStartError(
+            "could not inspect Xauthority: %s" % error
+        ) from error
+    if existing is not None and not stat.S_ISREG(existing.st_mode):
+        raise XvfbStartError(
+            "Xauthority must be a private regular file"
+        )
+
+    flags = os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    if existing is not None:
         flags |= os.O_TRUNC
     else:
         flags |= os.O_CREAT | os.O_EXCL
