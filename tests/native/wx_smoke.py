@@ -9,6 +9,7 @@ import os
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -356,22 +357,35 @@ def create_xauthority(
     except RuntimeError as error:
         raise XvfbStartError(str(error)) from error
     authority_path.parent.mkdir(parents=True, exist_ok=True)
+    existed = authority_path.exists()
+    flags = os.O_WRONLY | os.O_NOFOLLOW
+    if existed:
+        flags |= os.O_TRUNC
+    else:
+        flags |= os.O_CREAT | os.O_EXCL
     try:
-        flags = (
-            os.O_WRONLY
-            | os.O_CREAT
-            | os.O_TRUNC
-            | os.O_NOFOLLOW
-        )
         descriptor = os.open(authority_path, flags, 0o600)
+        try:
+            file_status = os.fstat(descriptor)
+            if not stat.S_ISREG(file_status.st_mode):
+                raise XvfbStartError(
+                    "Xauthority must be a private regular file"
+                )
+            os.fchmod(descriptor, 0o600)
+        except (OSError, XvfbStartError) as error:
+            if isinstance(error, XvfbStartError):
+                raise
+            raise XvfbStartError(
+                "Xauthority must be a private regular file: %s" % error
+            ) from error
+        finally:
+            os.close(descriptor)
+    except XvfbStartError:
+        raise
     except OSError as error:
         raise XvfbStartError(
             "Xauthority must be a private regular file: %s" % error
         ) from error
-    try:
-        os.fchmod(descriptor, 0o600)
-    finally:
-        os.close(descriptor)
     cookie = secrets.token_hex(16)
     result = subprocess.run(
         [
