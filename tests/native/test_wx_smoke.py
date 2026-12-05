@@ -430,6 +430,13 @@ class WxSmokeReportTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 wx_smoke.prepare_report_directory(dangling_output)
 
+            dangling_parent = root / "dangling-parent"
+            dangling_parent.symlink_to(root / "missing-parent")
+            with self.assertRaises(RuntimeError):
+                wx_smoke.prepare_report_directory(
+                    dangling_parent / "report"
+                )
+
     def test_main_rejects_symlinked_output_before_resolving_it(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -604,6 +611,26 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             with self.assertRaises(wx_smoke.XvfbStartError):
                 wx_smoke.create_xauthority(
                     authority,
+                    ":91",
+                    {"HOME": directory},
+                )
+
+    def test_xauthority_rejects_nonregular_file(self) -> None:
+        with self.assertRaises(wx_smoke.XvfbStartError):
+            wx_smoke.create_xauthority(
+                Path("/dev/null"),
+                ":91",
+                {},
+            )
+
+    def test_xauthority_rejects_dangling_intermediate_component(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            intermediate = root / "missing-authority-parent"
+            intermediate.symlink_to(root / "missing")
+            with self.assertRaises(wx_smoke.XvfbStartError):
+                wx_smoke.create_xauthority(
+                    intermediate / "Xauthority",
                     ":91",
                     {"HOME": directory},
                 )
