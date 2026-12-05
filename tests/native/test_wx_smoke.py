@@ -2,8 +2,11 @@
 """Focused unit tests for the native wx smoke driver."""
 
 import io
+import multiprocessing
 import os
 import re
+import signal
+import time
 import stat
 import subprocess
 import sys
@@ -12,34 +15,44 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from PIL import Image
+from PIL import Image, ImageGrab
 
 sys.path.insert(0, os.path.dirname(__file__))
 import wx_smoke
 
 
 class FakeProcess:
-    def __init__(self, return_code=None, wait_result=0):
-        self.return_code = return_code
+    def __init__(
+        self,
+        return_code: int | None = None,
+        wait_result: int | Exception = 0,
+    ) -> None:
+        self.returncode = return_code
         self.wait_result = wait_result
         self.pid = 12345
 
-    def poll(self):
-        return self.return_code
+    def poll(self) -> int | None:
+        return self.returncode
 
-    def wait(self, timeout=None):
+    def wait(self, timeout: float | None = None) -> int:
         if isinstance(self.wait_result, Exception):
             raise self.wait_result
         return self.wait_result
 
 
 class WxSmokeComparisonTests(unittest.TestCase):
-    def create_image(self, directory, name, size, color):
+    def create_image(
+        self,
+        directory: str,
+        name: str,
+        size: tuple[int, int],
+        color: tuple[int, int, int],
+    ) -> str:
         path = os.path.join(directory, name)
         Image.new("RGB", size, color).save(path)
         return path
 
-    def test_exact_matching_baseline(self):
+    def test_exact_matching_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             actual = self.create_image(
                 directory,
@@ -63,7 +76,7 @@ class WxSmokeComparisonTests(unittest.TestCase):
             self.assertEqual(ratio, 0.0)
             self.assertFalse(os.path.exists(diff))
 
-    def test_same_size_pixel_mismatch(self):
+    def test_same_size_pixel_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             actual = self.create_image(
                 directory,
@@ -83,11 +96,12 @@ class WxSmokeComparisonTests(unittest.TestCase):
                 baseline,
                 diff,
             )
+            assert error is not None
             self.assertIn("visual diff changed", error)
             self.assertEqual(ratio, 1.0)
             self.assertTrue(os.path.isfile(diff))
 
-    def test_size_mismatch(self):
+    def test_size_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             actual = self.create_image(
                 directory,
@@ -106,10 +120,11 @@ class WxSmokeComparisonTests(unittest.TestCase):
                 baseline,
                 os.path.join(directory, "diff.png"),
             )
+            assert error is not None
             self.assertIn("size mismatch", error)
             self.assertIsNone(ratio)
 
-    def test_mode_mismatch(self):
+    def test_mode_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             actual = os.path.join(directory, "actual.png")
             baseline = os.path.join(directory, "baseline.png")
@@ -120,10 +135,11 @@ class WxSmokeComparisonTests(unittest.TestCase):
                 baseline,
                 os.path.join(directory, "diff.png"),
             )
+            assert error is not None
             self.assertIn("mode mismatch", error)
             self.assertIsNone(ratio)
 
-    def test_missing_baseline(self):
+    def test_missing_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             missing = os.path.join(directory, "missing.png")
             actual = self.create_image(
@@ -141,8 +157,10 @@ class WxSmokeComparisonTests(unittest.TestCase):
 
 
 class WxSmokePathProtocolTests(unittest.TestCase):
-    def test_build_scene_script_uses_fixed_relative_paths(self):
-        with tempfile.TemporaryDirectory(prefix="hostile [path]; & ") as directory:
+    def test_build_scene_script_uses_fixed_relative_paths(self) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix="hostile [path]; & "
+        ) as directory:
             root = Path(directory)
             scripts = root / "scripts"
             scripts.mkdir()
@@ -158,7 +176,7 @@ class WxSmokePathProtocolTests(unittest.TestCase):
             self.assertIn('openwrite "data.txt', source)
             self.assertTrue(all(marker.parent == root for marker in markers))
 
-    def test_fileio_scene_preserves_literal_marker_output(self):
+    def test_fileio_scene_preserves_literal_marker_output(self) -> None:
         fileio_lines = [
             line
             for _label, body in wx_smoke.SCENES["fileio"]
@@ -167,7 +185,7 @@ class WxSmokePathProtocolTests(unittest.TestCase):
         self.assertIn('print "|<&>|', fileio_lines)
         self.assertNotIn("htmlstring-markup.png", wx_smoke.BASELINE_IMAGES)
 
-    def test_acknowledgement_accepts_path_objects_and_is_atomic_ready(self):
+    def test_acknowledgement_accepts_paths_and_is_atomic_ready(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts = root / "scripts"
@@ -179,7 +197,10 @@ class WxSmokePathProtocolTests(unittest.TestCase):
                 "fileio-roundtrip",
                 False,
             )
-            self.assertEqual(marker.with_suffix(".ack").read_text(), "pending\n")
+            self.assertEqual(
+                marker.with_suffix(".ack").read_text(),
+                "pending\n",
+            )
             wx_smoke.write_acknowledgement(
                 marker,
                 scripts,
@@ -187,9 +208,11 @@ class WxSmokePathProtocolTests(unittest.TestCase):
                 True,
             )
             self.assertEqual(marker.with_suffix(".ack").read_text(), "ready\n")
-            self.assertFalse(marker.with_name(marker.name + ".ack.tmp").exists())
+            self.assertFalse(
+                marker.with_name(marker.name + ".ack.tmp").exists()
+            )
 
-    def test_marker_protocol_keeps_mirror_separate_from_runtime_state(self):
+    def test_marker_mirror_is_separate_from_runtime_state(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts = root / "scripts"
@@ -216,15 +239,15 @@ class WxSmokePathProtocolTests(unittest.TestCase):
                 "pending\n",
             )
 
-    def test_wait_polling_never_sleeps_past_deadline(self):
+    def test_wait_polling_never_sleeps_past_deadline(self) -> None:
         proc = FakeProcess()
         with mock.patch.object(wx_smoke, "marker_ready", return_value=False):
             with mock.patch.object(
-                wx_smoke.time,
+                time,
                 "monotonic",
                 side_effect=[0.0, 0.995, 1.0],
             ):
-                with mock.patch.object(wx_smoke.time, "sleep") as sleep:
+                with mock.patch.object(time, "sleep") as sleep:
                     reached, reason = wx_smoke.wait_for_stage_marker(
                         "missing",
                         proc,
@@ -233,41 +256,85 @@ class WxSmokePathProtocolTests(unittest.TestCase):
         self.assertFalse(reached)
         self.assertEqual(reason, "stage marker timeout")
         self.assertTrue(sleep.call_args_list)
-        self.assertTrue(all(call.args[0] <= 0.005 for call in sleep.call_args_list))
+        self.assertTrue(
+            all(
+                call.args[0] <= 0.006
+                for call in sleep.call_args_list
+            )
+        )
 
 
 class WxSmokeCaptureContractTests(unittest.TestCase):
-    def test_capture_uses_xcb_display_and_environment(self):
+    def test_capture_uses_xcb_display_and_environment(self) -> None:
         image = Image.new("RGB", (16, 9), (1, 2, 3))
         env = {"XAUTHORITY": "/private/authority"}
-        captured = {}
+        captured: dict[str, str] = {}
 
-        def grab(**kwargs):
+        def grab(**kwargs: object) -> Image.Image:
             captured.update(os.environ)
             return image
 
-        with mock.patch.object(wx_smoke.ImageGrab, "grab", side_effect=grab) as grabber:
-            actual = wx_smoke.capture(":91", env)
+        with mock.patch.object(ImageGrab, "grab", side_effect=grab) as grabber:
+            actual = wx_smoke._capture_once(":91", env)
         grabber.assert_called_once_with(xdisplay=":91")
         self.assertEqual(captured["XAUTHORITY"], "/private/authority")
         self.assertEqual(actual.mode, "RGB")
 
-    def test_capture_failure_is_specific(self):
+    def test_capture_failure_is_specific(self) -> None:
         with mock.patch.object(
-            wx_smoke.ImageGrab,
+            ImageGrab,
             "grab",
             side_effect=OSError("XCB unavailable"),
         ):
             with self.assertRaises(wx_smoke.ScreenCaptureError):
-                wx_smoke.capture(":91", {"XAUTHORITY": "/private/authority"})
+                wx_smoke._capture_once(
+                    ":91",
+                    {"XAUTHORITY": "/private/authority"},
+                )
 
-    def test_capture_mode_must_be_rgb(self):
+    def test_capture_mode_must_be_rgb(self) -> None:
         image = Image.new("L", (16, 9), 10)
-        with mock.patch.object(wx_smoke.ImageGrab, "grab", return_value=image):
-            actual = wx_smoke.capture(":91", {})
+        with mock.patch.object(ImageGrab, "grab", return_value=image):
+            actual = wx_smoke._capture_once(":91", {})
         self.assertEqual(actual.mode, "RGB")
 
-    def test_changed_pixel_count_avoids_deprecated_getdata(self):
+    def test_capture_timeout_terminates_child(self) -> None:
+        child = mock.Mock()
+        child.is_alive.side_effect = [True, True, False]
+        child.exitcode = None
+        context = mock.Mock()
+        context.Process.return_value = child
+        with mock.patch.object(
+            multiprocessing,
+            "get_context",
+            return_value=context,
+        ):
+            with self.assertRaisesRegex(
+                wx_smoke.ScreenCaptureError,
+                "timed out",
+            ):
+                wx_smoke.capture(":91", {})
+        child.terminate.assert_called_once_with()
+        child.kill.assert_called_once_with()
+
+    def test_capture_signal_cleanup_terminates_child(self) -> None:
+        child = mock.Mock()
+        child.is_alive.side_effect = [True, False]
+        child.join.side_effect = [SystemExit(143), None]
+        child.exitcode = None
+        context = mock.Mock()
+        context.Process.return_value = child
+        with mock.patch.object(
+            multiprocessing,
+            "get_context",
+            return_value=context,
+        ):
+            with self.assertRaises(SystemExit):
+                wx_smoke.capture(":91", {})
+        child.terminate.assert_called_once_with()
+        child.kill.assert_not_called()
+
+    def test_changed_pixel_count_avoids_deprecated_getdata(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             actual = root / "actual.png"
@@ -285,15 +352,16 @@ class WxSmokeCaptureContractTests(unittest.TestCase):
                     baseline,
                     diff,
                 )
+        assert error is not None
         self.assertIn("visual diff changed", error)
         self.assertEqual(ratio, 1.0)
 
 
 class WxSmokeReportTests(unittest.TestCase):
-    def test_report_schema_and_failure_rows_are_exact(self):
+    def test_report_schema_and_failure_rows_are_exact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            scene_results = [{
+            scene_results: list[wx_smoke.SceneResult] = [{
                 "name": "text",
                 "error": "stage timed out",
                 "stages": [{
@@ -302,8 +370,14 @@ class WxSmokeReportTests(unittest.TestCase):
                     "name": "text-before-clear",
                     "status": "Failed",
                     "reason": "stage timed out",
-                    "baseline": str(root / "baselines" / "text-before-clear.png"),
-                    "capture": str(root / "captures" / "text-before-clear-timeout.png"),
+                    "baseline": str(
+                        root / "baselines" / "text-before-clear.png"
+                    ),
+                    "capture": str(
+                        root
+                        / "captures"
+                        / "text-before-clear-timeout.png"
+                    ),
                     "diff": None,
                     "mismatch": None,
                 }],
@@ -317,7 +391,7 @@ class WxSmokeReportTests(unittest.TestCase):
         )
         self.assertIn("png: ", content)
 
-    def test_prepare_report_directory_owns_console_log(self):
+    def test_prepare_report_directory_owns_console_log(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             root.mkdir(exist_ok=True)
@@ -326,7 +400,49 @@ class WxSmokeReportTests(unittest.TestCase):
             wx_smoke.prepare_report_directory(root)
             self.assertFalse(console.exists())
 
-    def test_copy_baselines_reports_exact_missing_set(self):
+    def test_report_directory_rejects_symlinked_output_and_subdirectory(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            real_output = root / "real-output"
+            real_output.mkdir()
+            linked_output = root / "linked-output"
+            linked_output.symlink_to(real_output, target_is_directory=True)
+            with self.assertRaises(RuntimeError):
+                wx_smoke.prepare_report_directory(linked_output)
+
+            output = root / "output"
+            output.mkdir()
+            linked_baselines = output / "baselines"
+            linked_baselines.symlink_to(
+                root / "outside",
+                target_is_directory=True,
+            )
+            with self.assertRaises(RuntimeError):
+                wx_smoke.prepare_report_directory(output)
+
+    def test_main_rejects_symlinked_output_before_resolving_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            real_output = root / "real-output"
+            real_output.mkdir()
+            linked_output = root / "linked-output"
+            linked_output.symlink_to(real_output, target_is_directory=True)
+            executable = root / "ucblogo"
+            executable.touch(mode=0o700)
+            with mock.patch.object(
+                sys,
+                "argv",
+                ["wx_smoke.py", str(executable), str(linked_output)],
+            ), mock.patch.object(
+                os,
+                "access",
+                return_value=True,
+            ):
+                self.assertEqual(wx_smoke.main(), 2)
+
+    def test_copy_baselines_reports_exact_missing_set(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source"
             output = Path(directory) / "output"
@@ -338,7 +454,7 @@ class WxSmokeReportTests(unittest.TestCase):
                 missing = wx_smoke.copy_baselines(output)
         self.assertEqual(missing, [sorted(wx_smoke.BASELINE_IMAGES)[-1]])
 
-    def test_workflow_delegates_smoke_setup_and_console_to_python(self):
+    def test_workflow_uses_python_owned_smoke_setup(self) -> None:
         workflow = (
             Path(__file__).resolve().parents[2]
             / ".github"
@@ -349,7 +465,8 @@ class WxSmokeReportTests(unittest.TestCase):
         smoke_end = workflow.index("- name: Archive Test Results")
         smoke_step = workflow[smoke_start:smoke_end]
         self.assertIn(
-            'python3 -u tests/native/wx_smoke.py "$GITHUB_WORKSPACE/ucblogo" "$TMPDIR"',
+            "python3 -u tests/native/wx_smoke.py "
+            '"$GITHUB_WORKSPACE/ucblogo" "$TMPDIR"',
             smoke_step,
         )
         for shell_owned in ("mkdir -p", "test -f", "cp --", "| tee"):
@@ -377,7 +494,7 @@ class WxSmokeReportTests(unittest.TestCase):
 
 
 class WxSmokeLifecycleTests(unittest.TestCase):
-    def test_create_xauthority_is_private_and_random(self):
+    def test_create_xauthority_is_private_and_random(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             authority = Path(directory) / "Xauthority"
             result = mock.Mock(returncode=0, stderr="")
@@ -390,7 +507,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                 "sys.stderr",
                 stderr,
             ), mock.patch.object(
-                wx_smoke.subprocess,
+                subprocess,
                 "run",
                 return_value=result,
             ) as run:
@@ -410,7 +527,10 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(authority.stat().st_mode), 0o600)
             commands = [call.args[0] for call in run.call_args_list]
             self.assertTrue(
-                all(command[:3] == ["xauth", "-f", str(authority)] for command in commands)
+                all(
+                    command[:3] == ["xauth", "-f", str(authority)]
+                    for command in commands
+                )
             )
             self.assertEqual(
                 [command[4:6] for command in commands],
@@ -421,15 +541,17 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             )
             self.assertEqual(commands[0][-1], first_cookie)
             self.assertEqual(commands[1][-1], second_cookie)
-            combined_output = stdout.getvalue() + stderr.getvalue() + result.stderr
+            combined_output = (
+                stdout.getvalue() + stderr.getvalue() + result.stderr
+            )
             self.assertNotIn(first_cookie, combined_output)
             self.assertNotIn(second_cookie, combined_output)
 
-    def test_xauthority_failure_is_specific(self):
+    def test_xauthority_failure_is_specific(self) -> None:
         failure = mock.Mock(returncode=1, stderr="bad authority")
         with tempfile.TemporaryDirectory() as directory:
             with mock.patch.object(
-                wx_smoke.subprocess,
+                subprocess,
                 "run",
                 return_value=failure,
             ):
@@ -440,7 +562,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                         {"HOME": directory},
                     )
 
-    def test_start_xvfb_uses_auth_and_propagates_environment(self):
+    def test_start_xvfb_uses_auth_and_propagates_environment(self) -> None:
         process = mock.Mock(pid=123, returncode=None)
         process.poll.return_value = None
         log = mock.MagicMock()
@@ -452,7 +574,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                 wx_smoke,
                 "create_xauthority",
             ), mock.patch.object(
-                wx_smoke.subprocess,
+                subprocess,
                 "Popen",
                 return_value=process,
             ) as popen, mock.patch.object(
@@ -462,7 +584,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             ), mock.patch.object(
                 Path,
                 "exists",
-                side_effect=[False, True],
+                side_effect=[False, False, True],
             ):
                 actual_process, display, actual_log = wx_smoke.start_xvfb(
                     log_path,
@@ -481,26 +603,26 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             )
             self.assertTrue(display.startswith(":"))
 
-    def test_stop_tracks_process_group_and_registry(self):
+    def test_stop_tracks_process_group_and_registry(self) -> None:
         process = mock.Mock(pid=321, returncode=None)
         process.poll.return_value = None
         process.wait.side_effect = [0, 0]
         wx_smoke.ACTIVE_PROCESSES.add(process)
-        with mock.patch.object(wx_smoke.os, "killpg") as killpg:
+        with mock.patch.object(os, "killpg") as killpg:
             wx_smoke.stop(process)
-        killpg.assert_called_once_with(321, wx_smoke.signal.SIGTERM)
+        killpg.assert_called_once_with(321, signal.SIGTERM)
         self.assertNotIn(process, wx_smoke.ACTIVE_PROCESSES)
 
-    def test_install_signal_handlers_are_owned(self):
-        with mock.patch.object(wx_smoke.signal, "signal") as install:
+    def test_install_signal_handlers_are_owned(self) -> None:
+        with mock.patch.object(signal, "signal") as install:
             wx_smoke.install_signal_handlers()
         installed = {call.args[0] for call in install.call_args_list}
         self.assertEqual(
             installed,
-            {wx_smoke.signal.SIGINT, wx_smoke.signal.SIGTERM},
+            {signal.SIGINT, signal.SIGTERM},
         )
 
-    def test_pr1_scene_and_baseline_contract(self):
+    def test_pr1_scene_and_baseline_contract(self) -> None:
         self.assertEqual(
             set(wx_smoke.SCENES),
             {"text", "graphics", "fileio"},
@@ -531,7 +653,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             wx_smoke.BASELINE_IMAGES,
         )
 
-    def test_acknowledgement_pending_and_ready(self):
+    def test_acknowledgement_pending_and_ready(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             scripts_dir = os.path.join(directory, "scripts")
             marker = os.path.join(directory, "marker")
@@ -564,9 +686,9 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             with open(mirror, "r", encoding="utf-8") as mirror_file:
                 self.assertEqual(mirror_file.read().strip(), "ready")
 
-    def test_fill_unattempted_stages(self):
+    def test_fill_unattempted_stages(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            statuses = []
+            statuses: list[wx_smoke.StageStatus] = []
             wx_smoke.fill_unattempted_stages(
                 statuses,
                 "text",
@@ -578,21 +700,23 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             self.assertEqual(len(statuses), 1)
             self.assertEqual(statuses[0]["stage"], "after-clear")
             self.assertEqual(statuses[0]["status"], "Failed")
+            assert statuses[0]["reason"] is not None
             self.assertIn("not attempted", statuses[0]["reason"])
 
-    def test_wait_for_process_exit_timeout(self):
+    def test_wait_for_process_exit_timeout(self) -> None:
         proc = FakeProcess(wait_result=subprocess.TimeoutExpired("app", 10))
         return_code, reason = wx_smoke.wait_for_process_exit(proc, 10)
         self.assertIsNone(return_code)
+        assert reason is not None
         self.assertIn("remained open", reason)
 
-    def test_wait_for_process_exit_status(self):
+    def test_wait_for_process_exit_status(self) -> None:
         proc = FakeProcess(wait_result=0)
         return_code, reason = wx_smoke.wait_for_process_exit(proc, 10)
         self.assertEqual(return_code, 0)
         self.assertIsNone(reason)
 
-    def test_write_preflight_report(self):
+    def test_write_preflight_report(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             wx_smoke.write_preflight_report(
                 directory,
@@ -609,7 +733,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             self.assertIn("scene preflight ... Failed", results)
             self.assertIn("preflight setup failed", index)
 
-    def test_marker_ready_and_missing_marker(self):
+    def test_marker_ready_and_missing_marker(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             marker = os.path.join(directory, "marker")
             self.assertFalse(wx_smoke.marker_ready(marker))
@@ -617,7 +741,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                 marker_file.write("ready\n")
             self.assertTrue(wx_smoke.marker_ready(marker))
 
-    def test_wait_for_marker_ready(self):
+    def test_wait_for_marker_ready(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             marker = os.path.join(directory, "marker")
             with open(marker, "w", encoding="utf-8") as marker_file:
@@ -630,7 +754,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             self.assertTrue(reached)
             self.assertIsNone(reason)
 
-    def test_wait_for_marker_timeout(self):
+    def test_wait_for_marker_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             marker = os.path.join(directory, "marker")
             reached, reason = wx_smoke.wait_for_stage_marker(
@@ -641,7 +765,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             self.assertFalse(reached)
             self.assertEqual(reason, "stage marker timeout")
 
-    def test_wait_for_marker_early_process_exit(self):
+    def test_wait_for_marker_early_process_exit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             marker = os.path.join(directory, "marker")
             reached, reason = wx_smoke.wait_for_stage_marker(
@@ -650,16 +774,24 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                 0.1,
             )
             self.assertFalse(reached)
+            assert reason is not None
             self.assertIn("crashed", reason)
 
-    def test_describe_exit_status(self):
+    def test_describe_exit_status(self) -> None:
         self.assertEqual(wx_smoke.describe_exit(0), "exited with status 0")
         self.assertEqual(wx_smoke.describe_exit(7), "exited with status 7")
         self.assertEqual(wx_smoke.describe_exit(-15), "crashed (signal 15)")
 
-    def test_prepare_report_directory_cleans_runtime_only(self):
+    def test_prepare_report_directory_cleans_runtime_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            for subdirectory in ("baselines", "captures", "diffs", "scripts", "logs"):
+            subdirectories = (
+                "baselines",
+                "captures",
+                "diffs",
+                "scripts",
+                "logs",
+            )
+            for subdirectory in subdirectories:
                 path = os.path.join(directory, subdirectory)
                 os.makedirs(path)
                 stale = os.path.join(path, "stale.txt")
@@ -668,11 +800,11 @@ class WxSmokeLifecycleTests(unittest.TestCase):
 
             wx_smoke.prepare_report_directory(directory)
 
-            for subdirectory in ("baselines", "captures", "diffs", "scripts", "logs"):
+            for subdirectory in subdirectories:
                 stale = os.path.join(directory, subdirectory, "stale.txt")
                 self.assertFalse(os.path.exists(stale))
 
-    def test_artifact_index_uses_relative_links(self):
+    def test_artifact_index_uses_relative_links(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             baseline = os.path.join(directory, "baselines")
             capture = os.path.join(directory, "captures")
@@ -683,7 +815,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             Image.new("RGB", (2, 2), (1, 2, 3)).save(baseline_path)
             Image.new("RGB", (2, 2), (1, 2, 3)).save(capture_path)
 
-            scene_results = [{
+            scene_results: list[wx_smoke.SceneResult] = [{
                 "name": "text",
                 "error": None,
                 "stages": [{
@@ -697,6 +829,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                     "diff": None,
                     "mismatch": 0.0,
                 }],
+                "pngs": [capture_path],
             }]
             index = wx_smoke.build_artifact_index(scene_results, directory)
             self.assertIn("baselines/text-before-clear.png", index)

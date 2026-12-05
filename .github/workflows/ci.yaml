@@ -71,20 +71,18 @@ jobs:
     - name: Run wx Smoke Unit Tests
       timeout-minutes: 1
       run: python3 -m unittest tests/native/test_wx_smoke.py
+    - name: Run Python Static Checks
+      timeout-minutes: 1
+      run: |
+        sudo apt-get install mypy
+        python3 -m mypy --strict tests/native/wx_smoke.py tests/native/test_wx_smoke.py
     - name: Run wx Smoke Tests
       timeout-minutes: 3
       env:
         LOGOLIB: ${{ github.workspace }}/logolib
         TMPDIR: ${{ github.workspace }}/reports/wx-smoke
       run: |
-        set -o pipefail
-        mkdir -p "$TMPDIR"/baselines "$TMPDIR"/captures "$TMPDIR"/diffs "$TMPDIR"/scripts "$TMPDIR"/logs
-        test -f tests/native/wx-smoke-baseline/text-before-clear.png && cp -- tests/native/wx-smoke-baseline/text-before-clear.png "$TMPDIR"/baselines/
-        test -f tests/native/wx-smoke-baseline/text-after-clear.png && cp -- tests/native/wx-smoke-baseline/text-after-clear.png "$TMPDIR"/baselines/
-        test -f tests/native/wx-smoke-baseline/graphics-shapes.png && cp -- tests/native/wx-smoke-baseline/graphics-shapes.png "$TMPDIR"/baselines/
-        test -f tests/native/wx-smoke-baseline/graphics-background.png && cp -- tests/native/wx-smoke-baseline/graphics-background.png "$TMPDIR"/baselines/
-        test -f tests/native/wx-smoke-baseline/fileio-roundtrip.png && cp -- tests/native/wx-smoke-baseline/fileio-roundtrip.png "$TMPDIR"/baselines/
-        python3 -u tests/native/wx_smoke.py "$GITHUB_WORKSPACE/ucblogo" "$TMPDIR" 2>&1 | tee "$TMPDIR"/console.log
+        python3 -u tests/native/wx_smoke.py "$GITHUB_WORKSPACE/ucblogo" "$TMPDIR"
     - name: Archive Test Results
       if: always()
       uses: actions/upload-artifact@v4
