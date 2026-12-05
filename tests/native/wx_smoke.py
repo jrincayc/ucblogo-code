@@ -895,8 +895,12 @@ def run_scene(
             diff_path = None
             mismatch_ratio = None
 
-            extrema = image.getextrema()  # type: ignore[no-untyped-call]
-            if all(low == high for low, high in extrema):
+            first_pixel = cast(
+                tuple[int, int, int],
+                image.getpixel((0, 0)),
+            )
+            reference = Image.new("RGB", image.size, first_pixel)
+            if ImageChops.difference(image, reference).getbbox() is None:
                 stage_reason = "screenshot %s is a single color" % label
 
             image_name = stage_name + ".png"
