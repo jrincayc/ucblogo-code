@@ -11,6 +11,9 @@ on:
 
 env:
   WX_WIDGETS_VERSION: 3.2.9
+  PYTHON3_PIL_VERSION: 12.1.1-2ubuntu1.6
+  MYPY_VERSION: 1.19.1-5build1
+  PYTHON3_TYPESHED_VERSION: 0.0~git20260204.516eed0-1
 
 jobs:
   build_and_test:
@@ -38,7 +41,10 @@ jobs:
         libgtk-3-dev
         ${{ matrix.wx_version }}
         libnotify-dev
-        python3-pil
+        python3-pil=${{ env.PYTHON3_PIL_VERSION }}
+        mypy=${{ env.MYPY_VERSION }}
+        python3-mypy=${{ env.MYPY_VERSION }}
+        python3-typeshed=${{ env.PYTHON3_TYPESHED_VERSION }}
         x11-apps
         x11-utils
         xauth
@@ -74,7 +80,7 @@ jobs:
     - name: Run Python Static Checks
       timeout-minutes: 1
       run: |
-        sudo apt-get install mypy
+        python3 -m mypy --version
         python3 -m mypy --strict tests/native/wx_smoke.py tests/native/test_wx_smoke.py
     - name: Run wx Smoke Tests
       timeout-minutes: 3
