@@ -1,16 +1,32 @@
 #!/usr/bin/env python3
-"""Xvfb screenshot smoke test for the native wx build of UCB Logo."""
+"""Authenticated Xvfb screenshot smoke test for native wx UCBLogo."""
 
+import atexit
+import contextlib
+import io
+import multiprocessing
 import os
+import secrets
 import shutil
 import signal
-import struct
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
+from types import FrameType
+from typing import (
+    BinaryIO,
+    Mapping,
+    NoReturn,
+    Protocol,
+    Sequence,
+    TextIO,
+    TypedDict,
+    cast,
+)
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageGrab
 
 
 SCREEN = "1024x768x24"
@@ -19,6 +35,8 @@ START_TIMEOUT = 30.0
 STAGE_TIMEOUT = 30.0
 EXIT_TIMEOUT = 10.0
 SETTLE = 1.0
+POLL_INTERVAL = 1.0
+CAPTURE_TIMEOUT = 30.0
 BASELINE_DIR = os.path.join(os.path.dirname(__file__), "wx-smoke-baseline")
 BASELINE_IMAGES = {
     "text-before-clear.png",
@@ -78,74 +96,216 @@ SCENES = {
     ],
     "fileio": [
         ("roundtrip", [
-            "openwrite \"{tmp}/data.txt",
-            "setwrite \"{tmp}/data.txt",
+            "openwrite \"data.txt",
+            "setwrite \"data.txt",
             "print \"|<&>|",
             "setwrite []",
-            "close \"{tmp}/data.txt",
-            "openread \"{tmp}/data.txt",
-            "setread \"{tmp}/data.txt",
+            "close \"data.txt",
+            "openread \"data.txt",
+            "setread \"data.txt",
             "make \"w readword",
             "setread []",
-            "close \"{tmp}/data.txt",
+            "close \"data.txt",
             "(print [read back:] :w)",
         ]),
     ],
 }
 
+PathInput = str | os.PathLike[str]
+StageDefinition = tuple[str, list[str]]
 
-def xwd_to_image(data):
-    """Decode a 24/32-bpp ZPixmap xwd dump as an RGB Pillow image."""
-    (hsize, _ver, _fmt, _depth, w, h, _xoff, byte_order, _bu, _bbo, _bp, bpp,
-     bpl, _vclass, rmask, gmask, bmask, _bprgb, _cmapn, ncolors,
-     *_rest) = struct.unpack(">25I", data[:100])
-    if bpp not in (24, 32) or (rmask, gmask, bmask) != (0xFF0000, 0xFF00, 0xFF):
-        raise ValueError(
-            "unsupported xwd layout bpp=%d masks=%x/%x/%x"
-            % (bpp, rmask, gmask, bmask)
+
+class ManagedProcess(Protocol):
+    """Process operations needed by the smoke lifecycle."""
+
+    pid: int
+    returncode: int | None
+
+    def poll(self) -> int | None:
+        """Return the current status or ``None`` while running."""
+
+    def wait(self, timeout: float | None = None) -> int:
+        """Wait for termination."""
+
+
+class CaptureProcess(Protocol):
+    """Multiprocessing child operations used by the capture supervisor."""
+
+    @property
+    def exitcode(self) -> int | None:
+        """Return the child exit code."""
+
+    def is_alive(self) -> bool:
+        """Return whether the capture child is running."""
+
+    def join(self, timeout: float | None = None) -> None:
+        """Wait for capture-child exit."""
+
+    def terminate(self) -> None:
+        """Request graceful child termination."""
+
+    def kill(self) -> None:
+        """Force child termination."""
+
+
+class StageStatus(TypedDict):
+    """Structured state for one captured stage."""
+
+    scene: str
+    stage: str
+    name: str
+    status: str
+    reason: str | None
+    baseline: str
+    capture: str | None
+    diff: str | None
+    mismatch: float | None
+
+
+class SceneResult(TypedDict):
+    """Structured result for one scene."""
+
+    name: str
+    error: str | None
+    stages: list[StageStatus]
+    pngs: list[str]
+
+
+ACTIVE_PROCESSES: set[ManagedProcess] = set()
+ACTIVE_CAPTURE_PROCESSES: set[CaptureProcess] = set()
+ACTIVE_TEMP_DIRS: set[Path] = set()
+
+
+class XvfbStartError(RuntimeError):
+    """Xvfb could not create an authenticated display."""
+
+
+class ScreenCaptureError(RuntimeError):
+    """Pillow could not capture the requested X display."""
+
+
+class TeeTextIO(io.TextIOBase):
+    """Mirror console text into the report console log."""
+
+    def __init__(self, *streams: TextIO) -> None:
+        self.streams = streams
+
+    def write(self, text: str) -> int:
+        for stream in self.streams:
+            stream.write(text)
+        return len(text)
+
+    def flush(self) -> None:
+        for stream in self.streams:
+            stream.flush()
+
+
+def _capture_once(display: str, env: Mapping[str, str]) -> Image.Image:
+    """Capture a display through Pillow XCB with the intended authority."""
+    previous_authority = os.environ.get("XAUTHORITY")
+    try:
+        authority = env.get("XAUTHORITY")
+        if authority:
+            os.environ["XAUTHORITY"] = authority
+        else:
+            os.environ.pop("XAUTHORITY", None)
+        image = ImageGrab.grab(xdisplay=display)
+        return image if image.mode == "RGB" else image.convert("RGB")
+    except OSError as error:
+        raise ScreenCaptureError(
+            "Pillow XCB capture failed for %s: %s" % (display, error)
+        ) from error
+    finally:
+        if previous_authority is None:
+            os.environ.pop("XAUTHORITY", None)
+        else:
+            os.environ["XAUTHORITY"] = previous_authority
+
+
+def _capture_worker(
+    display: str,
+    env: Mapping[str, str],
+    output_path: Path,
+    error_path: Path,
+) -> None:
+    """Capture in a child so a hung XCB backend can be terminated."""
+    try:
+        _capture_once(display, env).save(output_path)
+    except Exception as error:
+        error_path.write_text(repr(error), encoding="utf-8")
+
+
+def capture(display: str, env: Mapping[str, str]) -> Image.Image:
+    """Capture within a bounded child process and return the RGB image."""
+    with tempfile.TemporaryDirectory(prefix="wxsmoke-capture-") as directory:
+        root = Path(directory)
+        output_path = root / "capture.png"
+        error_path = root / "error.txt"
+        context = multiprocessing.get_context("fork")
+        child = context.Process(
+            target=_capture_worker,
+            args=(display, dict(env), output_path, error_path),
         )
-    start = hsize + ncolors * 12
-    mode = {
-        (24, 0): "BGR",
-        (24, 1): "RGB",
-        (32, 0): "BGRX",
-        (32, 1): "XRGB",
-    }[(bpp, byte_order)]
-    return Image.frombytes(
-        "RGB",
-        (w, h),
-        data[start:start + h * bpl],
-        "raw",
-        mode,
-        bpl,
-        1,
-    )
+        child.start()
+        ACTIVE_CAPTURE_PROCESSES.add(child)
+        try:
+            child.join(CAPTURE_TIMEOUT)
+            if child.is_alive():
+                _stop_capture_child(child)
+                raise ScreenCaptureError(
+                    "Pillow XCB capture timed out after %.1f seconds"
+                    % CAPTURE_TIMEOUT
+                )
+            if error_path.exists():
+                raise ScreenCaptureError(
+                    "Pillow XCB capture failed: " + error_path.read_text(
+                        encoding="utf-8"
+                    )
+                )
+            if child.exitcode != 0 or not output_path.is_file():
+                raise ScreenCaptureError(
+                    "Pillow XCB capture child exited with %r"
+                    % child.exitcode
+                )
+            with Image.open(output_path) as captured:
+                return captured.copy()
+        finally:
+            if child.is_alive():
+                _stop_capture_child(child)
+            ACTIVE_CAPTURE_PROCESSES.discard(child)
 
 
-def capture(display):
-    result = subprocess.run(
-        ["xwd", "-root", "-silent", "-display", display],
-        capture_output=True,
-        timeout=30,
-        check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            "xwd failed: " + result.stderr.decode(errors="replace")
-        )
-    return xwd_to_image(result.stdout)
+def _stop_capture_child(child: CaptureProcess) -> None:
+    """Terminate a bounded capture child without assuming process-group IDs."""
+    child.terminate()
+    child.join(5)
+    if child.is_alive():
+        child.kill()
+        child.join(5)
 
 
-def compare_screenshots(actual_path, baseline_path, diff_path):
+def compare_screenshots(
+    actual_path: PathInput,
+    baseline_path: PathInput,
+    diff_path: PathInput,
+) -> tuple[str | None, float | None]:
     """Require exact RGB size, mode, and pixel data."""
-    with Image.open(actual_path) as actual_image:
+    with Image.open(Path(actual_path)) as actual_image:
         if actual_image.mode != "RGB":
-            return "visual diff mode mismatch: actual mode %s" % actual_image.mode, None
+            return (
+                "visual diff mode mismatch: actual mode %s"
+                % actual_image.mode,
+                None,
+            )
         actual = actual_image.copy()
 
-    with Image.open(baseline_path) as baseline_image:
+    with Image.open(Path(baseline_path)) as baseline_image:
         if baseline_image.mode != "RGB":
-            return "visual diff mode mismatch: baseline mode %s" % baseline_image.mode, None
+            return (
+                "visual diff mode mismatch: baseline mode %s"
+                % baseline_image.mode,
+                None,
+            )
         baseline = baseline_image.copy()
 
     if actual.size != baseline.size:
@@ -156,16 +316,14 @@ def compare_screenshots(actual_path, baseline_path, diff_path):
         )
 
     diff = ImageChops.difference(actual, baseline)
-    differing_pixels = sum(
-        1
-        for pixel in diff.getdata()
-        if pixel != (0, 0, 0)
-    )
+    red, green, blue = diff.split()
+    difference = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    differing_pixels = sum(difference.histogram()[1:])
     changed_ratio = differing_pixels / (actual.width * actual.height)
 
     if differing_pixels:
         amplified = diff.point(lambda value: min(255, value * 4))
-        amplified.save(diff_path)
+        amplified.save(Path(diff_path))
         return (
             "visual diff changed %.6f%% of pixels (limit 0.000000%%; see %s)"
             % (changed_ratio * 100, diff_path),
@@ -174,40 +332,97 @@ def compare_screenshots(actual_path, baseline_path, diff_path):
     return None, changed_ratio
 
 
-def start_xvfb(log_path):
+def create_xauthority(
+    authority_path: Path,
+    display: str,
+    env: Mapping[str, str],
+) -> str:
+    """Create a private random MIT-cookie authority entry."""
+    authority_path = Path(authority_path)
+    authority_path.parent.mkdir(parents=True, exist_ok=True)
+    authority_path.touch(mode=0o600, exist_ok=True)
+    authority_path.chmod(0o600)
+    cookie = secrets.token_hex(16)
+    result = subprocess.run(
+        [
+            "xauth",
+            "-f",
+            str(authority_path),
+            "add",
+            display,
+            "MIT-MAGIC-COOKIE-1",
+            cookie,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise XvfbStartError(
+            "could not create Xauthority for %s: %s"
+            % (display, result.stderr.strip() or "unknown xauth error")
+        )
+    authority_path.chmod(0o600)
+    return cookie
+
+
+def start_xvfb(
+    log_path: PathInput,
+    authority_path: Path,
+    env: Mapping[str, str],
+) -> tuple[subprocess.Popen[bytes], str, BinaryIO]:
+    """Start authenticated Xvfb on the first available display."""
+    log_path = Path(log_path)
+    authority_path = Path(authority_path)
+    log = log_path.open("wb")
     for display_number in range(FIRST_DISPLAY, FIRST_DISPLAY + 100):
-        lock_path = "/tmp/.X%d-lock" % display_number
-        socket_path = "/tmp/.X11-unix/X%d" % display_number
-        if os.path.exists(lock_path) or os.path.exists(socket_path):
+        display = ":%d" % display_number
+        lock_path = Path("/tmp/.X%d-lock" % display_number)
+        socket_path = Path("/tmp/.X11-unix/X%d" % display_number)
+        if lock_path.exists() or socket_path.exists():
             continue
 
-        log = open(log_path, "wb")
-        proc = subprocess.Popen(
-            [
-                "Xvfb",
-                ":%d" % display_number,
-                "-screen",
-                "0",
-                SCREEN,
-                "-nolisten",
-                "tcp",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=log,
-            start_new_session=True,
-        )
-        deadline = time.time() + 10
-        while time.time() < deadline and proc.poll() is None:
-            if os.path.exists(socket_path):
-                return proc, ":%d" % display_number, log
-            time.sleep(0.1)
+        create_xauthority(authority_path, display, env)
+        display_env = dict(env, XAUTHORITY=str(authority_path))
+        try:
+            proc = subprocess.Popen(
+                [
+                    "Xvfb",
+                    display,
+                    "-screen",
+                    "0",
+                    SCREEN,
+                    "-nolisten",
+                    "tcp",
+                    "-auth",
+                    str(authority_path),
+                ],
+                env=display_env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                start_new_session=True,
+            )
+        except OSError as error:
+            log.close()
+            raise XvfbStartError(
+                "could not start Xvfb on %s: %s" % (display, error)
+            ) from error
+        ACTIVE_PROCESSES.add(proc)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and proc.poll() is None:
+            if socket_path.exists():
+                return proc, display, log
+            time.sleep(POLL_INTERVAL)
         stop(proc)
-        log.close()
-    raise RuntimeError("could not start Xvfb")
+    log.close()
+    raise XvfbStartError("could not start authenticated Xvfb")
 
 
-def stop(proc):
+def stop(proc: ManagedProcess) -> None:
+    """Terminate one owned process group with bounded TERM/KILL escalation."""
     if proc.poll() is None:
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
@@ -223,9 +438,36 @@ def stop(proc):
         proc.wait(timeout=1)
     except subprocess.TimeoutExpired:
         pass
+    ACTIVE_PROCESSES.discard(proc)
 
 
-def marker_ready(path):
+@atexit.register
+def stop_active_processes() -> None:
+    """Best-effort cleanup for task-owned processes and directories."""
+    for proc in list(ACTIVE_PROCESSES):
+        stop(proc)
+    for child in list(ACTIVE_CAPTURE_PROCESSES):
+        if child.is_alive():
+            _stop_capture_child(child)
+        ACTIVE_CAPTURE_PROCESSES.discard(child)
+    for directory in list(ACTIVE_TEMP_DIRS):
+        shutil.rmtree(directory, ignore_errors=True)
+        ACTIVE_TEMP_DIRS.discard(directory)
+
+
+def exit_on_signal(signum: int, _frame: FrameType | None) -> NoReturn:
+    """Turn catchable termination into normal Python cleanup."""
+    raise SystemExit(128 + signum)
+
+
+def install_signal_handlers() -> None:
+    """Convert catchable task termination into orderly Python cleanup."""
+    signal.signal(signal.SIGINT, exit_on_signal)
+    signal.signal(signal.SIGTERM, exit_on_signal)
+
+
+def marker_ready(path: PathInput) -> bool:
+    """Return whether a stage marker contains the ready token."""
     try:
         with open(path, "r", encoding="utf-8") as marker_file:
             return marker_file.read().strip() == "ready"
@@ -233,25 +475,36 @@ def marker_ready(path):
         return False
 
 
-def wait_for_stage_marker(marker_path, proc, timeout):
-    deadline = time.time() + timeout
+def wait_for_stage_marker(
+    marker_path: PathInput,
+    proc: ManagedProcess,
+    timeout: float,
+) -> tuple[bool, str | None]:
+    """Wait for a stage marker or a process/timeout failure."""
+    deadline = time.monotonic() + timeout
     while not marker_ready(marker_path):
         return_code = proc.poll()
         if return_code is not None:
             return False, "app " + describe_exit(return_code)
-        if time.time() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             return False, "stage marker timeout"
-        time.sleep(0.1)
+        time.sleep(min(POLL_INTERVAL, remaining))
     return True, None
 
 
-def describe_exit(return_code):
+def describe_exit(return_code: int) -> str:
+    """Describe a process return code."""
     if return_code < 0:
         return "crashed (signal %d)" % -return_code
     return "exited with status %d" % return_code
 
 
-def wait_for_process_exit(proc, timeout):
+def wait_for_process_exit(
+    proc: ManagedProcess,
+    timeout: float,
+) -> tuple[int | None, str | None]:
+    """Wait for normal exit and distinguish a process that remains open."""
     try:
         return_code = proc.wait(timeout=timeout)
         return return_code, None
@@ -260,13 +513,14 @@ def wait_for_process_exit(proc, timeout):
 
 
 def fill_unattempted_stages(
-    stage_statuses,
-    scene_name,
-    stages,
-    start_index,
-    baselines_dir,
-    reason,
-):
+    stage_statuses: list[StageStatus],
+    scene_name: str,
+    stages: Sequence[StageDefinition],
+    start_index: int,
+    baselines_dir: PathInput,
+    reason: str,
+) -> None:
+    """Add explicit failed/unattempted rows for later stages."""
     for index in range(start_index, len(stages)):
         label = stages[index][0]
         stage_name = scene_name + "-" + label
@@ -276,17 +530,15 @@ def fill_unattempted_stages(
             "name": stage_name,
             "status": "Failed",
             "reason": "not attempted: " + reason,
-            "baseline": os.path.join(
-                baselines_dir,
-                stage_name + ".png",
-            ),
+            "baseline": str(Path(baselines_dir) / (stage_name + ".png")),
             "capture": None,
             "diff": None,
             "mismatch": None,
         })
 
 
-def window_listing(display):
+def window_listing(display: str) -> str:
+    """Capture a human-readable X window listing for diagnostics."""
     result = subprocess.run(
         ["xwininfo", "-root", "-tree", "-display", display],
         capture_output=True,
@@ -297,107 +549,148 @@ def window_listing(display):
     return result.stdout
 
 
-def prepare_report_directory(outdir):
+def prepare_report_directory(outdir: PathInput) -> None:
+    """Create a clean runtime report tree without touching source baselines."""
+    outdir = Path(outdir)
+    if outdir.is_symlink():
+        raise RuntimeError("report output directory must not be a symlink")
     subdirectories = ("baselines", "captures", "diffs", "scripts", "logs")
     for name in subdirectories:
-        os.makedirs(os.path.join(outdir, name), exist_ok=True)
+        directory = outdir / name
+        if directory.is_symlink():
+            raise RuntimeError(
+                "report subdirectory must not be a symlink: %s" % directory
+            )
+        directory.mkdir(parents=True, exist_ok=True)
 
-    acknowledgements_dir = os.path.join(
-        outdir,
-        "scripts",
-        "acknowledgements",
-    )
-    os.makedirs(acknowledgements_dir, exist_ok=True)
+    acknowledgements_dir = outdir / "scripts" / "acknowledgements"
+    if acknowledgements_dir.is_symlink():
+        raise RuntimeError(
+            "acknowledgement directory must not be a symlink: %s"
+            % acknowledgements_dir
+        )
+    acknowledgements_dir.mkdir(parents=True, exist_ok=True)
 
     for name in subdirectories:
-        directory = os.path.join(outdir, name)
-        if name in ("baselines", "captures", "diffs", "scripts", "logs"):
-            for entry in os.listdir(directory):
-                path = os.path.join(directory, entry)
-                if os.path.isfile(path):
-                    os.unlink(path)
+        for entry in (outdir / name).iterdir():
+            if entry.is_file():
+                entry.unlink()
 
-    for entry in os.listdir(acknowledgements_dir):
-        path = os.path.join(acknowledgements_dir, entry)
-        if os.path.isfile(path):
-            os.unlink(path)
+    for entry in acknowledgements_dir.iterdir():
+        if entry.is_file():
+            entry.unlink()
 
-    for name in ("results.txt", "artifact-index.md"):
-        path = os.path.join(outdir, name)
-        if os.path.isfile(path):
-            os.unlink(path)
+    for name in ("console.log", "results.txt", "artifact-index.md"):
+        path = outdir / name
+        if path.is_file():
+            path.unlink()
 
 
-def copy_baselines(outdir):
-    baselines_dir = os.path.join(outdir, "baselines")
+def copy_baselines(outdir: PathInput) -> list[str]:
+    """Copy approved baselines and return exact missing names."""
+    baselines_dir = Path(outdir) / "baselines"
     missing = []
     for image_name in sorted(BASELINE_IMAGES):
-        source = os.path.join(BASELINE_DIR, image_name)
-        destination = os.path.join(baselines_dir, image_name)
-        if os.path.isfile(source):
+        source = Path(BASELINE_DIR) / image_name
+        destination = baselines_dir / image_name
+        if source.is_file():
             shutil.copy2(source, destination)
         else:
             missing.append(image_name)
     return missing
 
 
-def write_acknowledgement(marker_path, scripts_dir, stage_name, ready):
+def write_acknowledgement(
+    marker_path: PathInput,
+    scripts_dir: PathInput,
+    stage_name: str,
+    ready: bool,
+) -> None:
+    """Write the diagnostic mirror and runtime acknowledgement.
+
+    The ``ready`` runtime acknowledgement is atomically replaced. The mirror
+    under the report directory is diagnostic and is never protocol state.
+    """
     contents = "ready\n" if ready else "pending\n"
-    mirror = os.path.join(
-        scripts_dir,
-        "acknowledgements",
-        stage_name + ".ack",
+    marker_path = Path(marker_path)
+    mirror = (
+        Path(scripts_dir)
+        / "acknowledgements"
+        / (stage_name + ".ack")
     )
-    os.makedirs(os.path.dirname(mirror), exist_ok=True)
-    with open(mirror, "w", encoding="utf-8") as mirror_file:
+    mirror.parent.mkdir(parents=True, exist_ok=True)
+    with mirror.open("w", encoding="utf-8") as mirror_file:
         mirror_file.write(contents)
 
-    ack_path = marker_path + ".ack"
+    ack_path = marker_path.with_name(marker_path.name + ".ack")
     if ready:
-        temporary = ack_path + ".tmp"
-        with open(temporary, "w", encoding="utf-8") as acknowledgement:
+        temporary = ack_path.with_name(ack_path.name + ".tmp")
+        with temporary.open("w", encoding="utf-8") as acknowledgement:
             acknowledgement.write(contents)
         os.replace(temporary, ack_path)
     else:
-        with open(ack_path, "w", encoding="utf-8") as acknowledgement:
+        with ack_path.open("w", encoding="utf-8") as acknowledgement:
             acknowledgement.write(contents)
 
 
-def run_scene(exe, display, name, stages, outdir, tmp, env):
-    captures_dir = os.path.join(outdir, "captures")
-    diffs_dir = os.path.join(outdir, "diffs")
-    scripts_dir = os.path.join(outdir, "scripts")
-    logs_dir = os.path.join(outdir, "logs")
-    baselines_dir = os.path.join(outdir, "baselines")
-
+def build_scene_script(
+    name: str,
+    stages: Sequence[StageDefinition],
+    scripts_dir: PathInput,
+    tmp: PathInput,
+) -> tuple[Path, list[Path]]:
+    """Build one scene script without absolute temporary paths."""
+    tmp = Path(tmp)
+    scripts_dir = Path(scripts_dir)
     lines = [PRELUDE]
     markers = []
     for label, body in stages:
-        marker = os.path.join(tmp, name + "-" + label)
+        marker = tmp / (name + "-" + label)
         markers.append(marker)
         write_acknowledgement(marker, scripts_dir, name + "-" + label, False)
-        lines += [line.format(tmp=tmp) for line in body]
-        lines.append("snap \"%s" % marker)
+        lines += body
+        lines.append("snap \"%s" % marker.name)
     lines += ["wait 60", "bye"]
+    script = scripts_dir / (name + ".lg")
+    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return script, markers
 
-    script = os.path.join(scripts_dir, name + ".lg")
-    with open(script, "w", encoding="utf-8") as script_file:
-        script_file.write("\n".join(lines) + "\n")
 
-    log_path = os.path.join(logs_dir, name + ".log")
-    log = open(log_path, "w", encoding="utf-8")
+def run_scene(
+    exe: PathInput,
+    display: str,
+    name: str,
+    stages: Sequence[StageDefinition],
+    outdir: PathInput,
+    tmp: PathInput,
+    env: Mapping[str, str],
+) -> tuple[str | None, list[StageStatus], list[str]]:
+    """Run, capture, compare, and report every stage in one scene."""
+    outdir = Path(outdir)
+    tmp = Path(tmp)
+    captures_dir = outdir / "captures"
+    diffs_dir = outdir / "diffs"
+    scripts_dir = outdir / "scripts"
+    logs_dir = outdir / "logs"
+    baselines_dir = outdir / "baselines"
+    script, markers = build_scene_script(name, stages, scripts_dir, tmp)
+
+    log_path = logs_dir / (name + ".log")
+    log = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
-        [exe, script],
+        [str(exe), str(script)],
         env=dict(env, DISPLAY=display),
+        cwd=tmp,
         stdin=subprocess.DEVNULL,
         stdout=log,
         stderr=log,
         start_new_session=True,
     )
+    ACTIVE_PROCESSES.add(proc)
 
-    stage_statuses = []
-    png_paths = []
-    scene_errors = []
+    stage_statuses: list[StageStatus] = []
+    png_paths: list[str] = []
+    scene_errors: list[str] = []
 
     try:
         for index, ((label, _body), marker) in enumerate(zip(stages, markers)):
@@ -405,21 +698,20 @@ def run_scene(exe, display, name, stages, outdir, tmp, env):
             reached, reason = wait_for_stage_marker(marker, proc, timeout)
             stage_name = name + "-" + label
             if not reached:
+                shot = None
+                reason = reason or "stage marker was not reached"
                 if reason.startswith("app "):
                     detail = "app exited before stage %s: %s" % (label, reason)
                 else:
-                    shot = os.path.join(
-                        captures_dir,
-                        stage_name + "-timeout.png",
-                    )
+                    shot = captures_dir / (stage_name + "-timeout.png")
                     try:
-                        capture(display).save(shot)
-                        png_paths.append(shot)
-                    except Exception as capture_error:
+                        capture(display, env).save(shot)
+                        png_paths.append(str(shot))
+                    except ScreenCaptureError as capture_error:
                         shot = None
-                        detail = "stage %s marker timeout and capture error: %r" % (
-                            label,
-                            capture_error,
+                        detail = (
+                            "stage %s marker timeout and capture error: %r"
+                            % (label, capture_error)
                         )
                     if shot is not None:
                         detail = "stage %s marker timeout (see %s)" % (
@@ -433,11 +725,8 @@ def run_scene(exe, display, name, stages, outdir, tmp, env):
                     "name": stage_name,
                     "status": "Failed",
                     "reason": detail,
-                    "baseline": os.path.join(
-                        baselines_dir,
-                        stage_name + ".png",
-                    ),
-                    "capture": shot if "shot" in locals() else None,
+                    "baseline": str(baselines_dir / (stage_name + ".png")),
+                    "capture": str(shot) if shot else None,
                     "diff": None,
                     "mismatch": None,
                 })
@@ -453,8 +742,8 @@ def run_scene(exe, display, name, stages, outdir, tmp, env):
 
             time.sleep(SETTLE)
             try:
-                image = capture(display)
-            except Exception as capture_error:
+                image = capture(display, env)
+            except ScreenCaptureError as capture_error:
                 detail = "screenshot capture failed at stage %s: %r" % (
                     label,
                     capture_error,
@@ -466,10 +755,7 @@ def run_scene(exe, display, name, stages, outdir, tmp, env):
                     "name": stage_name,
                     "status": "Failed",
                     "reason": detail,
-                    "baseline": os.path.join(
-                        baselines_dir,
-                        stage_name + ".png",
-                    ),
+                    "baseline": str(baselines_dir / (stage_name + ".png")),
                     "capture": None,
                     "diff": None,
                     "mismatch": None,
@@ -482,32 +768,28 @@ def run_scene(exe, display, name, stages, outdir, tmp, env):
                 )
                 continue
 
-            capture_path = os.path.join(
-                captures_dir,
-                stage_name + ".png",
-            )
+            capture_path = captures_dir / (stage_name + ".png")
             image.save(capture_path)
-            png_paths.append(capture_path)
+            png_paths.append(str(capture_path))
             stage_reason = None
             diff_path = None
             mismatch_ratio = None
 
-            extrema = image.getextrema()
+            extrema = image.getextrema()  # type: ignore[no-untyped-call]
             if all(low == high for low, high in extrema):
                 stage_reason = "screenshot %s is a single color" % label
 
             image_name = stage_name + ".png"
-            baseline_path = os.path.join(baselines_dir, image_name)
+            baseline_path = baselines_dir / image_name
             if stage_reason is None:
                 if image_name not in BASELINE_IMAGES:
                     pass
-                elif not os.path.isfile(baseline_path):
-                    stage_reason = "missing visual baseline: %s" % baseline_path
-                else:
-                    diff_path = os.path.join(
-                        diffs_dir,
-                        stage_name + "-diff.png",
+                elif not baseline_path.is_file():
+                    stage_reason = (
+                        "missing visual baseline: %s" % baseline_path
                     )
+                else:
+                    diff_path = diffs_dir / (stage_name + "-diff.png")
                     comparison_error, mismatch_ratio = compare_screenshots(
                         capture_path,
                         baseline_path,
@@ -530,35 +812,45 @@ def run_scene(exe, display, name, stages, outdir, tmp, env):
                 "name": stage_name,
                 "status": status,
                 "reason": stage_reason,
-                "baseline": baseline_path,
-                "capture": capture_path,
-                "diff": diff_path if stage_reason and diff_path else None,
+                "baseline": str(baseline_path),
+                "capture": str(capture_path),
+                "diff": str(diff_path) if stage_reason and diff_path else None,
                 "mismatch": mismatch_ratio,
             })
             write_acknowledgement(marker, scripts_dir, stage_name, True)
 
         if proc.poll() is not None:
             return_code = proc.returncode
+            assert return_code is not None
             detail = "app exited before bye: " + describe_exit(return_code)
             scene_errors.append(detail)
             return "; ".join(scene_errors), stage_statuses, png_paths
 
-        return_code, detail = wait_for_process_exit(proc, EXIT_TIMEOUT)
-        if detail:
-            scene_errors.append(detail)
+        final_return_code, exit_detail = wait_for_process_exit(
+            proc,
+            EXIT_TIMEOUT,
+        )
+        if exit_detail:
+            scene_errors.append(exit_detail)
             return "; ".join(scene_errors), stage_statuses, png_paths
 
-        if return_code != 0:
-            detail = "app " + describe_exit(return_code) + " after bye"
+        if final_return_code != 0:
+            assert final_return_code is not None
+            detail = "app " + describe_exit(final_return_code) + " after bye"
             scene_errors.append(detail)
 
-        return "; ".join(scene_errors) if scene_errors else None, stage_statuses, png_paths
+        error_text = "; ".join(scene_errors) if scene_errors else None
+        return error_text, stage_statuses, png_paths
     finally:
         stop(proc)
         log.close()
 
 
-def build_artifact_index(scene_results, outdir):
+def build_artifact_index(
+    scene_results: Sequence[SceneResult],
+    outdir: PathInput,
+) -> str:
+    """Build the relative-link Markdown artifact index."""
     lines = [
         "# wx Smoke Artifact Index",
         "",
@@ -614,7 +906,11 @@ def build_artifact_index(scene_results, outdir):
     return "\n".join(lines) + "\n"
 
 
-def write_results(outdir, scene_results):
+def write_results(
+    outdir: PathInput,
+    scene_results: Sequence[SceneResult],
+) -> str:
+    """Write and return the stable human-readable result summary."""
     lines = []
     for scene_result in scene_results:
         if scene_result["error"]:
@@ -654,9 +950,10 @@ def write_results(outdir, scene_results):
     return content
 
 
-def write_preflight_report(outdir, reason):
+def write_preflight_report(outdir: PathInput, reason: str) -> None:
+    """Write complete results and index files for a setup failure."""
     os.makedirs(outdir, exist_ok=True)
-    scene_results = [{
+    scene_results: list[SceneResult] = [{
         "name": "preflight",
         "error": reason,
         "stages": [],
@@ -674,32 +971,29 @@ def write_preflight_report(outdir, reason):
     sys.stdout.flush()
 
 
-def main():
-    exe = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("UCBLOGO")
-    if not exe or not os.access(exe, os.X_OK):
-        print(
-            "usage: wx_smoke.py UCBLOGO [OUTDIR]  (or set $UCBLOGO)",
-            file=sys.stderr,
-        )
-        return 2
-
-    exe = os.path.abspath(exe)
-    outdir = os.path.abspath(
-        sys.argv[2]
-        if len(sys.argv) > 2
-        else "wx-smoke-screens"
-    )
-    tmp = None
-    xvfb = None
-    xvfb_log = None
+def run_main(exe: Path, outdir: Path) -> int:
+    """Run all scenes and preserve diagnostics on every non-SIGKILL exit."""
+    tmp: Path | None = None
+    xvfb: subprocess.Popen[bytes] | None = None
+    xvfb_log: BinaryIO | None = None
     try:
-        prepare_report_directory(outdir)
         missing_baselines = copy_baselines(outdir)
-        tmp = tempfile.mkdtemp(prefix="wxsmoke")
-        env = dict(os.environ, HOME=os.path.join(tmp, "home"))
-        os.makedirs(env["HOME"])
-        xvfb_log_path = os.path.join(outdir, "logs", "xvfb.log")
-        xvfb, display, xvfb_log = start_xvfb(xvfb_log_path)
+        tmp = Path(tempfile.mkdtemp(prefix="wxsmoke"))
+        ACTIVE_TEMP_DIRS.add(tmp)
+        home = tmp / "home"
+        home.mkdir()
+        authority_path = tmp / "Xauthority"
+        env = dict(
+            os.environ,
+            HOME=str(home),
+            XAUTHORITY=str(authority_path),
+        )
+        xvfb_log_path = Path(outdir) / "logs" / "xvfb.log"
+        xvfb, display, xvfb_log = start_xvfb(
+            xvfb_log_path,
+            authority_path,
+            env,
+        )
     except Exception as setup_error:
         reason = "preflight setup failed: %r" % setup_error
         print(reason, file=sys.stderr)
@@ -712,6 +1006,7 @@ def main():
                 xvfb_log.close()
             if tmp is not None:
                 shutil.rmtree(tmp, ignore_errors=True)
+                ACTIVE_TEMP_DIRS.discard(tmp)
         return 2
 
     print(
@@ -720,7 +1015,10 @@ def main():
         file=sys.stderr,
     )
 
-    scene_results = []
+    assert tmp is not None
+    assert xvfb is not None
+    assert xvfb_log is not None
+    scene_results: list[SceneResult] = []
     failed = bool(missing_baselines)
     try:
         for name, stages in SCENES.items():
@@ -744,10 +1042,10 @@ def main():
                         "name": name + "-" + label,
                         "status": "Failed",
                         "reason": "not attempted: " + error,
-                        "baseline": os.path.join(
-                            outdir,
-                            "baselines",
-                            name + "-" + label + ".png",
+                        "baseline": str(
+                            Path(outdir)
+                            / "baselines"
+                            / (name + "-" + label + ".png")
                         ),
                         "capture": None,
                         "diff": None,
@@ -770,7 +1068,7 @@ def main():
         missing_text = ", ".join(sorted(missing_baselines))
         for scene_result in scene_results:
             for stage in scene_result["stages"]:
-                if stage["baseline"] and not os.path.isfile(stage["baseline"]):
+                if stage["baseline"] and not Path(stage["baseline"]).is_file():
                     stage["status"] = "Failed"
                     original_reason = stage["reason"]
                     if original_reason:
@@ -803,7 +1101,44 @@ def main():
         index_file.write(index_text)
 
     shutil.rmtree(tmp, ignore_errors=True)
+    ACTIVE_TEMP_DIRS.discard(tmp)
     return 1 if failed else 0
+
+
+def main() -> int:
+    """Parse the driver command and own report console capture."""
+    install_signal_handlers()
+    exe = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("UCBLOGO")
+    if not exe or not os.access(exe, os.X_OK):
+        print(
+            "usage: wx_smoke.py UCBLOGO [OUTDIR]  (or set $UCBLOGO)",
+            file=sys.stderr,
+        )
+        return 2
+
+    exe_path = Path(exe).resolve()
+    requested_outdir = (
+        Path(sys.argv[2])
+        if len(sys.argv) > 2
+        else Path("wx-smoke-screens")
+    )
+    if requested_outdir.is_symlink():
+        print(
+            "refusing symlinked report output directory: %s"
+            % requested_outdir,
+            file=sys.stderr,
+        )
+        return 2
+    outdir = requested_outdir.resolve()
+    prepare_report_directory(outdir)
+    with (outdir / "console.log").open("w", encoding="utf-8") as console:
+        stdout = cast(TextIO, TeeTextIO(sys.stdout, console))
+        stderr = cast(TextIO, TeeTextIO(sys.stderr, console))
+        with (
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            return run_main(exe_path, outdir)
 
 
 if __name__ == "__main__":
