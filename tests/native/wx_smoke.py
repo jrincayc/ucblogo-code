@@ -356,7 +356,12 @@ def create_xauthority(
         authority_path = reject_symlink_components(authority_path)
     except RuntimeError as error:
         raise XvfbStartError(str(error)) from error
-    authority_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        authority_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise XvfbStartError(
+            "could not create Xauthority parent: %s" % error
+        ) from error
     existed = authority_path.exists()
     flags = os.O_WRONLY | os.O_NOFOLLOW
     if existed:
@@ -387,22 +392,27 @@ def create_xauthority(
             "Xauthority must be a private regular file: %s" % error
         ) from error
     cookie = secrets.token_hex(16)
-    result = subprocess.run(
-        [
-            "xauth",
-            "-f",
-            str(authority_path),
-            "add",
-            display,
-            "MIT-MAGIC-COOKIE-1",
-            cookie,
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [
+                "xauth",
+                "-f",
+                str(authority_path),
+                "add",
+                display,
+                "MIT-MAGIC-COOKIE-1",
+                cookie,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise XvfbStartError(
+            "could not run xauth for %s: %s" % (display, error)
+        ) from error
     if result.returncode != 0:
         raise XvfbStartError(
             "could not create Xauthority for %s: %s"
@@ -419,7 +429,12 @@ def start_xvfb(
     """Start authenticated Xvfb on the first available display."""
     log_path = Path(log_path)
     authority_path = Path(authority_path)
-    log = log_path.open("wb")
+    try:
+        log = log_path.open("wb")
+    except OSError as error:
+        raise XvfbStartError(
+            "could not open Xvfb log %s: %s" % (log_path, error)
+        ) from error
     for display_number in range(FIRST_DISPLAY, FIRST_DISPLAY + 100):
         display = ":%d" % display_number
         lock_path = Path("/tmp/.X%d-lock" % display_number)
