@@ -362,6 +362,7 @@ class WxSmokeReportTests(unittest.TestCase):
     def test_report_schema_and_failure_rows_are_exact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            wx_smoke.prepare_report_directory(root)
             scene_results: list[wx_smoke.SceneResult] = [{
                 "name": "text",
                 "error": "stage timed out",
@@ -400,6 +401,17 @@ class WxSmokeReportTests(unittest.TestCase):
             console.write_text("stale", encoding="utf-8")
             wx_smoke.prepare_report_directory(root)
             self.assertFalse(console.exists())
+
+    def test_report_preparation_rejects_nonregular_output_file(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            wx_smoke.prepare_report_directory(root)
+            console = root / "console.log"
+            os.mkfifo(console)
+            with self.assertRaises(RuntimeError):
+                wx_smoke.prepare_report_directory(root)
 
     def test_report_directory_rejects_symlinked_output_and_subdirectory(
         self,
@@ -966,6 +978,9 @@ class WxSmokeLifecycleTests(unittest.TestCase):
             os.makedirs(capture)
             baseline_path = os.path.join(baseline, "text-before-clear.png")
             capture_path = os.path.join(capture, "text-before-clear.png")
+            Image.new("RGB", (2, 2), (1, 2, 3)).save(baseline_path)
+            Image.new("RGB", (2, 2), (1, 2, 3)).save(capture_path)
+            wx_smoke.prepare_report_directory(directory)
             Image.new("RGB", (2, 2), (1, 2, 3)).save(baseline_path)
             Image.new("RGB", (2, 2), (1, 2, 3)).save(capture_path)
 

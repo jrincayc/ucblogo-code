@@ -658,18 +658,34 @@ def prepare_report_directory(outdir: PathInput) -> None:
     for name in subdirectories:
         for entry in (outdir / name).iterdir():
             reject_symlink_components(entry)
-            if entry.is_file():
-                entry.unlink()
+            if name == "scripts" and entry == acknowledgements_dir:
+                continue
+            entry_status = os.lstat(entry)
+            if not stat.S_ISREG(entry_status.st_mode):
+                raise RuntimeError(
+                    "report entry must be a regular file: %s" % entry
+                )
+            entry.unlink()
 
     for entry in acknowledgements_dir.iterdir():
         reject_symlink_components(entry)
-        if entry.is_file():
-            entry.unlink()
+        entry_status = os.lstat(entry)
+        if not stat.S_ISREG(entry_status.st_mode):
+            raise RuntimeError(
+                "acknowledgement entry must be a regular file: %s"
+                % entry
+            )
+        entry.unlink()
 
     for name in ("console.log", "results.txt", "artifact-index.md"):
         path = outdir / name
         reject_symlink_components(path)
-        if path.is_file():
+        if path.exists():
+            path_status = os.lstat(path)
+            if not stat.S_ISREG(path_status.st_mode):
+                raise RuntimeError(
+                    "report output must be a regular file: %s" % path
+                )
             path.unlink()
 
 
@@ -744,6 +760,7 @@ def build_scene_script(
     """Build one scene script without absolute temporary paths."""
     tmp = Path(tmp)
     scripts_dir = Path(scripts_dir)
+    verify_report_directory(scripts_dir.parent)
     lines = [PRELUDE]
     markers = []
     for label, body in stages:
@@ -769,6 +786,7 @@ def run_scene(
 ) -> tuple[str | None, list[StageStatus], list[str]]:
     """Run, capture, compare, and report every stage in one scene."""
     outdir = Path(outdir)
+    verify_report_directory(outdir)
     tmp = Path(tmp)
     captures_dir = outdir / "captures"
     diffs_dir = outdir / "diffs"
@@ -953,6 +971,7 @@ def build_artifact_index(
     outdir: PathInput,
 ) -> str:
     """Build the relative-link Markdown artifact index."""
+    verify_report_directory(outdir)
     lines = [
         "# wx Smoke Artifact Index",
         "",
@@ -1013,6 +1032,7 @@ def write_results(
     scene_results: Sequence[SceneResult],
 ) -> str:
     """Write and return the stable human-readable result summary."""
+    verify_report_directory(outdir)
     lines = []
     for scene_result in scene_results:
         if scene_result["error"]:
@@ -1054,6 +1074,11 @@ def write_results(
 
 def write_preflight_report(outdir: PathInput, reason: str) -> None:
     """Write complete results and index files for a setup failure."""
+    outdir = reject_symlink_components(outdir)
+    if outdir in REPORT_DIRECTORY_IDENTITIES:
+        verify_report_directory(outdir)
+    else:
+        prepare_report_directory(outdir)
     os.makedirs(outdir, exist_ok=True)
     scene_results: list[SceneResult] = [{
         "name": "preflight",
@@ -1240,6 +1265,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    verify_report_directory(outdir)
     with (outdir / "console.log").open("w", encoding="utf-8") as console:
         stdout = cast(TextIO, TeeTextIO(sys.stdout, console))
         stderr = cast(TextIO, TeeTextIO(sys.stderr, console))
