@@ -235,6 +235,19 @@ def _capture_worker(
         error_path.write_text(repr(error), encoding="utf-8")
 
 
+def reject_symlink_components(path: PathInput) -> Path:
+    """Return an absolute path after rejecting every symlink component."""
+    absolute = Path(os.path.abspath(os.fspath(path)))
+    current = Path(absolute.anchor)
+    for component in absolute.parts[1:]:
+        current = current / component
+        if current.is_symlink():
+            raise RuntimeError(
+                "path component must not be a symlink: %s" % current
+            )
+    return absolute
+
+
 def capture(display: str, env: Mapping[str, str]) -> Image.Image:
     """Capture within a bounded child process and return the RGB image."""
     with tempfile.TemporaryDirectory(prefix="wxsmoke-capture-") as directory:
@@ -338,10 +351,27 @@ def create_xauthority(
     env: Mapping[str, str],
 ) -> str:
     """Create a private random MIT-cookie authority entry."""
-    authority_path = Path(authority_path)
+    try:
+        authority_path = reject_symlink_components(authority_path)
+    except RuntimeError as error:
+        raise XvfbStartError(str(error)) from error
     authority_path.parent.mkdir(parents=True, exist_ok=True)
-    authority_path.touch(mode=0o600, exist_ok=True)
-    authority_path.chmod(0o600)
+    try:
+        flags = (
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_TRUNC
+            | os.O_NOFOLLOW
+        )
+        descriptor = os.open(authority_path, flags, 0o600)
+    except OSError as error:
+        raise XvfbStartError(
+            "Xauthority must be a private regular file: %s" % error
+        ) from error
+    try:
+        os.fchmod(descriptor, 0o600)
+    finally:
+        os.close(descriptor)
     cookie = secrets.token_hex(16)
     result = subprocess.run(
         [
@@ -364,7 +394,6 @@ def create_xauthority(
             "could not create Xauthority for %s: %s"
             % (display, result.stderr.strip() or "unknown xauth error")
         )
-    authority_path.chmod(0o600)
     return cookie
 
 
@@ -551,37 +580,32 @@ def window_listing(display: str) -> str:
 
 def prepare_report_directory(outdir: PathInput) -> None:
     """Create a clean runtime report tree without touching source baselines."""
-    outdir = Path(outdir)
-    if outdir.is_symlink():
-        raise RuntimeError("report output directory must not be a symlink")
+    outdir = reject_symlink_components(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
     subdirectories = ("baselines", "captures", "diffs", "scripts", "logs")
     for name in subdirectories:
         directory = outdir / name
-        if directory.is_symlink():
-            raise RuntimeError(
-                "report subdirectory must not be a symlink: %s" % directory
-            )
+        reject_symlink_components(directory)
         directory.mkdir(parents=True, exist_ok=True)
 
     acknowledgements_dir = outdir / "scripts" / "acknowledgements"
-    if acknowledgements_dir.is_symlink():
-        raise RuntimeError(
-            "acknowledgement directory must not be a symlink: %s"
-            % acknowledgements_dir
-        )
+    reject_symlink_components(acknowledgements_dir)
     acknowledgements_dir.mkdir(parents=True, exist_ok=True)
 
     for name in subdirectories:
         for entry in (outdir / name).iterdir():
+            reject_symlink_components(entry)
             if entry.is_file():
                 entry.unlink()
 
     for entry in acknowledgements_dir.iterdir():
+        reject_symlink_components(entry)
         if entry.is_file():
             entry.unlink()
 
     for name in ("console.log", "results.txt", "artifact-index.md"):
         path = outdir / name
+        reject_symlink_components(path)
         if path.is_file():
             path.unlink()
 
@@ -1122,14 +1146,14 @@ def main() -> int:
         if len(sys.argv) > 2
         else Path("wx-smoke-screens")
     )
-    if requested_outdir.is_symlink():
+    try:
+        outdir = reject_symlink_components(requested_outdir)
+    except RuntimeError as error:
         print(
-            "refusing symlinked report output directory: %s"
-            % requested_outdir,
+            "refusing unsafe report output directory: %s" % error,
             file=sys.stderr,
         )
         return 2
-    outdir = requested_outdir.resolve()
     prepare_report_directory(outdir)
     with (outdir / "console.log").open("w", encoding="utf-8") as console:
         stdout = cast(TextIO, TeeTextIO(sys.stdout, console))
