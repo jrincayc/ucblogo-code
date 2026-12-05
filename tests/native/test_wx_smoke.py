@@ -623,6 +623,17 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                 {},
             )
 
+    def test_xauthority_rejects_fifo_without_blocking(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            authority = Path(directory) / "Xauthority"
+            os.mkfifo(authority)
+            with self.assertRaises(wx_smoke.XvfbStartError):
+                wx_smoke.create_xauthority(
+                    authority,
+                    ":91",
+                    {"HOME": directory},
+                )
+
     def test_xauthority_rejects_dangling_intermediate_component(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
