@@ -635,6 +635,47 @@ class WxSmokeLifecycleTests(unittest.TestCase):
                     {"HOME": directory},
                 )
 
+    def test_xauthority_parent_creation_failure_is_specific(self) -> None:
+        authority = Path("/cannot-create/Xauthority")
+        with mock.patch.object(
+            Path,
+            "mkdir",
+            side_effect=PermissionError("denied"),
+        ):
+            with self.assertRaises(wx_smoke.XvfbStartError):
+                wx_smoke.create_xauthority(
+                    authority,
+                    ":91",
+                    {},
+                )
+
+    def test_xauth_process_failure_is_specific(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(
+                subprocess,
+                "run",
+                side_effect=FileNotFoundError("xauth"),
+            ):
+                with self.assertRaises(wx_smoke.XvfbStartError):
+                    wx_smoke.create_xauthority(
+                        Path(directory) / "Xauthority",
+                        ":91",
+                        {"HOME": directory},
+                    )
+
+    def test_xvfb_log_open_failure_is_specific(self) -> None:
+        with mock.patch.object(
+            Path,
+            "open",
+            side_effect=PermissionError("denied"),
+        ):
+            with self.assertRaises(wx_smoke.XvfbStartError):
+                wx_smoke.start_xvfb(
+                    Path("/cannot-open/xvfb.log"),
+                    Path("/cannot-open/Xauthority"),
+                    {},
+                )
+
     def test_start_xvfb_uses_auth_and_propagates_environment(self) -> None:
         process = mock.Mock(pid=123, returncode=None)
         process.poll.return_value = None
