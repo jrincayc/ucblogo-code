@@ -175,6 +175,7 @@ class SceneResult(TypedDict):
 ACTIVE_PROCESSES: set[ManagedProcess] = set()
 ACTIVE_CAPTURE_PROCESSES: set[CaptureProcess] = set()
 ACTIVE_TEMP_DIRS: set[Path] = set()
+REPORT_DIRECTORY_IDENTITIES: dict[Path, tuple[int, int]] = {}
 
 
 class XvfbStartError(RuntimeError):
@@ -240,12 +241,18 @@ def reject_symlink_components(path: PathInput) -> Path:
     """Return an absolute path after rejecting every symlink component."""
     absolute = Path(os.path.abspath(os.fspath(path)))
     current = Path(absolute.anchor)
-    for component in absolute.parts[1:]:
-        current = current / component
-        if current.is_symlink():
-            raise RuntimeError(
-                "path component must not be a symlink: %s" % current
-            )
+    try:
+        for component in absolute.parts[1:]:
+            current = current / component
+            if current.is_symlink():
+                raise RuntimeError(
+                    "path component must not be a symlink: %s" % current
+                )
+    except OSError as error:
+        raise RuntimeError(
+            "could not inspect path components for %s: %s"
+            % (absolute, error)
+        ) from error
     return absolute
 
 
@@ -354,7 +361,7 @@ def create_xauthority(
     """Create a private random MIT-cookie authority entry."""
     try:
         authority_path = reject_symlink_components(authority_path)
-    except RuntimeError as error:
+    except (OSError, RuntimeError) as error:
         raise XvfbStartError(str(error)) from error
     try:
         authority_path.parent.mkdir(parents=True, exist_ok=True)
@@ -623,6 +630,21 @@ def prepare_report_directory(outdir: PathInput) -> None:
     """Create a clean runtime report tree without touching source baselines."""
     outdir = reject_symlink_components(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
+    outdir.chmod(0o700)
+    root_status = os.lstat(outdir)
+    if (
+        not stat.S_ISDIR(root_status.st_mode)
+        or root_status.st_uid != os.getuid()
+        or stat.S_IMODE(root_status.st_mode) & 0o077
+    ):
+        raise RuntimeError(
+            "report output must be an owner-only private directory: %s"
+            % outdir
+        )
+    REPORT_DIRECTORY_IDENTITIES[outdir] = (
+        root_status.st_dev,
+        root_status.st_ino,
+    )
     subdirectories = ("baselines", "captures", "diffs", "scripts", "logs")
     for name in subdirectories:
         directory = outdir / name
@@ -651,8 +673,22 @@ def prepare_report_directory(outdir: PathInput) -> None:
             path.unlink()
 
 
+def verify_report_directory(outdir: PathInput) -> None:
+    """Reject a report root replacement after preparation."""
+    root = reject_symlink_components(outdir)
+    expected = REPORT_DIRECTORY_IDENTITIES.get(root)
+    if expected is None:
+        raise RuntimeError("report directory was not prepared: %s" % root)
+    current = os.lstat(root)
+    if (current.st_dev, current.st_ino) != expected:
+        raise RuntimeError(
+            "report directory changed after preparation: %s" % root
+        )
+
+
 def copy_baselines(outdir: PathInput) -> list[str]:
     """Copy approved baselines and return exact missing names."""
+    verify_report_directory(outdir)
     baselines_dir = Path(outdir) / "baselines"
     missing = []
     for image_name in sorted(BASELINE_IMAGES):
@@ -676,6 +712,7 @@ def write_acknowledgement(
     The ``ready`` runtime acknowledgement is atomically replaced. The mirror
     under the report directory is diagnostic and is never protocol state.
     """
+    verify_report_directory(Path(scripts_dir).parent)
     contents = "ready\n" if ready else "pending\n"
     marker_path = Path(marker_path)
     mirror = (
@@ -1189,13 +1226,20 @@ def main() -> int:
     )
     try:
         outdir = reject_symlink_components(requested_outdir)
-    except RuntimeError as error:
+    except (OSError, RuntimeError) as error:
         print(
             "refusing unsafe report output directory: %s" % error,
             file=sys.stderr,
         )
         return 2
-    prepare_report_directory(outdir)
+    try:
+        prepare_report_directory(outdir)
+    except (OSError, RuntimeError) as error:
+        print(
+            "could not prepare report output directory: %s" % error,
+            file=sys.stderr,
+        )
+        return 2
     with (outdir / "console.log").open("w", encoding="utf-8") as console:
         stdout = cast(TextIO, TeeTextIO(sys.stdout, console))
         stderr = cast(TextIO, TeeTextIO(sys.stderr, console))

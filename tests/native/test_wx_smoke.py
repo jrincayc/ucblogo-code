@@ -163,7 +163,7 @@ class WxSmokePathProtocolTests(unittest.TestCase):
         ) as directory:
             root = Path(directory)
             scripts = root / "scripts"
-            scripts.mkdir()
+            wx_smoke.prepare_report_directory(root)
             scene = list(wx_smoke.SCENES["fileio"])
             script, markers = wx_smoke.build_scene_script(
                 "fileio",
@@ -190,7 +190,7 @@ class WxSmokePathProtocolTests(unittest.TestCase):
             root = Path(directory)
             scripts = root / "scripts"
             marker = root / "fileio-roundtrip"
-            scripts.mkdir()
+            wx_smoke.prepare_report_directory(root)
             wx_smoke.write_acknowledgement(
                 marker,
                 scripts,
@@ -217,6 +217,7 @@ class WxSmokePathProtocolTests(unittest.TestCase):
             root = Path(directory)
             scripts = root / "scripts"
             marker = root / "text-before-clear"
+            wx_smoke.prepare_report_directory(root)
             wx_smoke.write_acknowledgement(
                 marker,
                 scripts,
@@ -456,6 +457,34 @@ class WxSmokeReportTests(unittest.TestCase):
                 return_value=True,
             ):
                 self.assertEqual(wx_smoke.main(), 2)
+
+    def test_main_normalizes_report_setup_permission_error(self) -> None:
+        executable = Path("/tmp/ucblogo")
+        with mock.patch.object(
+            sys,
+            "argv",
+            ["wx_smoke.py", str(executable), "/tmp/report"],
+        ), mock.patch.object(
+            os,
+            "access",
+            return_value=True,
+        ), mock.patch.object(
+            wx_smoke,
+            "prepare_report_directory",
+            side_effect=PermissionError("denied"),
+        ):
+            self.assertEqual(wx_smoke.main(), 2)
+
+    def test_report_root_replacement_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "report"
+            root.mkdir()
+            wx_smoke.prepare_report_directory(root)
+            moved = Path(directory) / "moved"
+            root.rename(moved)
+            root.mkdir()
+            with self.assertRaises(RuntimeError):
+                wx_smoke.copy_baselines(root)
 
     def test_main_rejects_symlinked_intermediate_component(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -782,7 +811,7 @@ class WxSmokeLifecycleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             scripts_dir = os.path.join(directory, "scripts")
             marker = os.path.join(directory, "marker")
-            os.makedirs(scripts_dir)
+            wx_smoke.prepare_report_directory(directory)
             wx_smoke.write_acknowledgement(
                 marker,
                 scripts_dir,
