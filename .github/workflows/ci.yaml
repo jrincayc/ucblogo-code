@@ -137,3 +137,50 @@ jobs:
         retention-days: 14
         path: |
           terminal-unit-test-results.txt
+
+  terminal_no_objects:
+    name: Build and Test (Terminal No Objects)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libncurses-dev
+    - name: Build Logo
+      run: |
+        autoreconf --install
+        ./configure --enable-gitid --disable-objects --disable-wx --disable-docs
+        ! grep -Fx '#define OBJECTS 1' config.h
+        ! grep -Fx '#define HAVE_WX 1' config.h
+        make
+        make regenerate-help-index
+    - name: Run Tests
+      timeout-minutes: 2
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+      working-directory: tests
+      run: >
+        $GITHUB_WORKSPACE/ucblogo UnitTests.lg
+        -
+        -f $GITHUB_WORKSPACE/terminal-noobjects-unit-test-results.txt
+        -x
+    - name: Grade Tests
+      run: |
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions $GITHUB_WORKSPACE/terminal-noobjects-unit-test-results.txt
+    - name: Archive Test Results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: terminal-noobjects-unit-test-results
+        if-no-files-found: error
+        retention-days: 14
+        path: |
+          terminal-noobjects-unit-test-results.txt
