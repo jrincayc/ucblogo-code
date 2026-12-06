@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Authenticated Xvfb screenshot smoke test for native wx UCBLogo."""
+"""Authenticated Xvfb screenshot smoke test for native wx UCBLogo.
+
+Only the executable and report-directory CLI arguments are externally
+supplied. Scene and Logo strings are static repository data, subprocesses use
+argument arrays, and no external text is interpolated into shell or Logo
+source.
+"""
 
 import atexit
 import contextlib
@@ -38,7 +44,7 @@ EXIT_TIMEOUT = 10.0
 SETTLE = 1.0
 POLL_INTERVAL = 1.0
 CAPTURE_TIMEOUT = 30.0
-BASELINE_DIR = os.path.join(os.path.dirname(__file__), "wx-smoke-baseline")
+BASELINE_DIR = Path(__file__).resolve().parent / "wx-smoke-baseline"
 BASELINE_IMAGES = {
     "text-before-clear.png",
     "text-after-clear.png",
@@ -47,6 +53,14 @@ BASELINE_IMAGES = {
     "fileio-roundtrip.png",
 }
 
+# Ack protocol:
+# - Python creates the runtime marker as a regular file in the UCBLogo cwd.
+# - The PRELUDE writes "ready" to that file after its scene commands complete.
+# - Python also creates a ".ack" sibling in a pending state before waiting.
+# - Python atomically replaces the runtime ".ack" with "ready" after capture.
+# - The report-directory "acknowledgements" copy is diagnostic only; it is
+#   never read by UCBLogo or used as the runtime source of truth.
+# - A marker timeout, process exit, or malformed marker is reported separately.
 PRELUDE = """\
 to snap :marker
 openwrite :marker
@@ -69,6 +83,10 @@ if not :acknowledged [wait 3]
 end
 """
 
+# Keep scenes declarative: the five-stage inventory, names, and baseline set
+# are acceptance-contract data. Unit test classes isolate behavior and
+# fixtures; named scene functions would duplicate this explicit inventory
+# without a practical maintenance benefit.
 SCENES = {
     "text": [
         ("before-clear", [
@@ -186,6 +204,14 @@ class ScreenCaptureError(RuntimeError):
     """Pillow could not capture the requested X display."""
 
 
+class SmokeProtocolError(RuntimeError):
+    """The smoke marker or acknowledgement protocol was invalid."""
+
+
+class ReportPathError(RuntimeError):
+    """A report path, report entry, or prepared report root was unsafe."""
+
+
 class TeeTextIO(io.TextIOBase):
     """Mirror console text into the report console log."""
 
@@ -245,11 +271,11 @@ def reject_symlink_components(path: PathInput) -> Path:
         for component in absolute.parts[1:]:
             current = current / component
             if current.is_symlink():
-                raise RuntimeError(
+                raise ReportPathError(
                     "path component must not be a symlink: %s" % current
                 )
     except OSError as error:
-        raise RuntimeError(
+        raise ReportPathError(
             "could not inspect path components for %s: %s"
             % (absolute, error)
         ) from error
@@ -637,7 +663,7 @@ def prepare_report_directory(outdir: PathInput) -> None:
         or root_status.st_uid != os.getuid()
         or stat.S_IMODE(root_status.st_mode) & 0o077
     ):
-        raise RuntimeError(
+        raise ReportPathError(
             "report output must be an owner-only private directory: %s"
             % outdir
         )
@@ -662,7 +688,7 @@ def prepare_report_directory(outdir: PathInput) -> None:
                 continue
             entry_status = os.lstat(entry)
             if not stat.S_ISREG(entry_status.st_mode):
-                raise RuntimeError(
+                raise ReportPathError(
                     "report entry must be a regular file: %s" % entry
                 )
             entry.unlink()
@@ -671,7 +697,7 @@ def prepare_report_directory(outdir: PathInput) -> None:
         reject_symlink_components(entry)
         entry_status = os.lstat(entry)
         if not stat.S_ISREG(entry_status.st_mode):
-            raise RuntimeError(
+            raise ReportPathError(
                 "acknowledgement entry must be a regular file: %s"
                 % entry
             )
@@ -683,7 +709,7 @@ def prepare_report_directory(outdir: PathInput) -> None:
         if path.exists():
             path_status = os.lstat(path)
             if not stat.S_ISREG(path_status.st_mode):
-                raise RuntimeError(
+                raise ReportPathError(
                     "report output must be a regular file: %s" % path
                 )
             path.unlink()
@@ -694,10 +720,10 @@ def verify_report_directory(outdir: PathInput) -> None:
     root = reject_symlink_components(outdir)
     expected = REPORT_DIRECTORY_IDENTITIES.get(root)
     if expected is None:
-        raise RuntimeError("report directory was not prepared: %s" % root)
+        raise ReportPathError("report directory was not prepared: %s" % root)
     current = os.lstat(root)
     if (current.st_dev, current.st_ino) != expected:
-        raise RuntimeError(
+        raise ReportPathError(
             "report directory changed after preparation: %s" % root
         )
 
@@ -728,6 +754,10 @@ def write_acknowledgement(
     The ``ready`` runtime acknowledgement is atomically replaced. The mirror
     under the report directory is diagnostic and is never protocol state.
     """
+    if not isinstance(ready, bool):
+        raise SmokeProtocolError("acknowledgement ready state must be boolean")
+    if not stage_name or "/" in stage_name or "\\" in stage_name:
+        raise SmokeProtocolError("acknowledgement stage name is invalid")
     verify_report_directory(Path(scripts_dir).parent)
     contents = "ready\n" if ready else "pending\n"
     marker_path = Path(marker_path)
@@ -1067,8 +1097,7 @@ def write_results(
                 lines.append("png: " + stage["capture"])
 
     content = "\n".join(lines) + "\n"
-    with open(
-        os.path.join(outdir, "results.txt"),
+    with (Path(outdir) / "results.txt").open(
         "w",
         encoding="utf-8",
     ) as results_file:
@@ -1092,8 +1121,7 @@ def write_preflight_report(outdir: PathInput, reason: str) -> None:
     }]
     results_text = write_results(outdir, scene_results)
     index_text = build_artifact_index(scene_results, outdir)
-    with open(
-        os.path.join(outdir, "artifact-index.md"),
+    with (Path(outdir) / "artifact-index.md").open(
         "w",
         encoding="utf-8",
     ) as index_file:
@@ -1224,8 +1252,7 @@ def run_main(exe: Path, outdir: Path) -> int:
     sys.stdout.flush()
 
     index_text = build_artifact_index(scene_results, outdir)
-    with open(
-        os.path.join(outdir, "artifact-index.md"),
+    with (Path(outdir) / "artifact-index.md").open(
         "w",
         encoding="utf-8",
     ) as index_file:

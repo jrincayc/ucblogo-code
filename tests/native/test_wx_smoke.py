@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Focused unit tests for the native wx smoke driver."""
+"""Focused unit tests for the native wx smoke driver.
+
+Unittest classes isolate review concerns and fixtures. The production
+``SCENES`` mapping stays declarative because exact scene names and stages are
+part of the visual-baseline contract; named functions are added only for shared
+behavior. Subprocesses use argument arrays, scene text is repository-owned
+static data, and only executable/report paths are accepted as CLI inputs.
+"""
 
 import io
 import multiprocessing
@@ -157,6 +164,19 @@ class WxSmokeComparisonTests(unittest.TestCase):
 
 
 class WxSmokePathProtocolTests(unittest.TestCase):
+    def test_external_values_are_never_shell_or_logo_interpolated(
+        self,
+    ) -> None:
+        source = Path(wx_smoke.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("shell=True", source)
+        self.assertNotIn("os.system(", source)
+        self.assertNotIn('line.format(tmp=tmp)', source)
+        for name, stages in wx_smoke.SCENES.items():
+            self.assertFalse("/tmp" in name)
+            for _label, body in stages:
+                for line in body:
+                    self.assertNotIn("{tmp}", line)
+
     def test_build_scene_script_uses_fixed_relative_paths(self) -> None:
         with tempfile.TemporaryDirectory(
             prefix="hostile [path]; & "
@@ -211,6 +231,22 @@ class WxSmokePathProtocolTests(unittest.TestCase):
             self.assertFalse(
                 marker.with_name(marker.name + ".ack.tmp").exists()
             )
+
+    def test_acknowledgement_rejects_invalid_state_and_stage_name(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            wx_smoke.prepare_report_directory(root)
+            scripts = root / "scripts"
+            marker = root / "text-before-clear"
+            with self.assertRaises(wx_smoke.SmokeProtocolError):
+                wx_smoke.write_acknowledgement(
+                    marker,
+                    scripts,
+                    "text/bad",
+                    True,
+                )
 
     def test_marker_mirror_is_separate_from_runtime_state(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
