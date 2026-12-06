@@ -184,3 +184,43 @@ jobs:
         retention-days: 14
         path: |
           terminal-noobjects-unit-test-results.txt
+
+  terminal_pty:
+    name: Terminal PTY Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libncurses-dev
+    - name: Build Logo
+      run: |
+        autoreconf --install
+        ./configure --enable-objects --enable-gitid --disable-wx --disable-docs
+        grep -Fx '#define OBJECTS 1' config.h
+        ! grep -Fx '#define HAVE_WX 1' config.h
+        make
+    - name: Run PTY Smoke
+      timeout-minutes: 2
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+      run: |
+        python3 tests/native/pty_terminal.py \
+          "$GITHUB_WORKSPACE/ucblogo" \
+          --report "$GITHUB_WORKSPACE/pty-terminal-results.txt"
+    - name: Archive Test Results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: terminal-pty-results
+        if-no-files-found: error
+        retention-days: 14
+        path: |
+          pty-terminal-results.txt
