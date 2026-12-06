@@ -295,3 +295,72 @@ jobs:
           terminal-${{ matrix.name }}-asan-results.txt
           terminal-${{ matrix.name }}-asan-status.txt
           terminal-${{ matrix.name }}-asan.log*
+
+  asan_wx:
+    name: Build and Test (ASAN wx)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libgtk-3-dev
+        libwxgtk3.2-dev
+        libnotify-dev
+        xauth
+        xvfb
+    - name: Build ASAN wx Logo
+      env:
+        CFLAGS: -O1 -g3 -fsanitize=address -fno-omit-frame-pointer
+        CXXFLAGS: -O1 -g3 -fsanitize=address -fno-omit-frame-pointer
+        LDFLAGS: -fsanitize=address
+      run: |
+        autoreconf --install
+        ./configure --enable-objects --enable-gitid --disable-docs
+        grep -Fx '#define HAVE_WX 1' config.h
+        make ucblogo
+    - name: Run ASAN wx Unit Tests
+      timeout-minutes: 3
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+        ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:log_path=${{ github.workspace }}/wx-asan.log
+      working-directory: tests
+      run: |
+        set +e
+        timeout 180s \
+          xvfb-run -a -e /dev/stdout \
+          $GITHUB_WORKSPACE/ucblogo UnitTests.lg - \
+          -f "$GITHUB_WORKSPACE/wx-asan-results.txt" \
+          -x
+        STATUS=$?
+        set -e
+        printf '%s\n' "$STATUS" > "$GITHUB_WORKSPACE/wx-asan-status.txt"
+    - name: Reject ASAN Report or Crash
+      run: |
+        if compgen -G 'wx-asan.log*' >/dev/null; then
+          cat wx-asan.log*
+          exit 1
+        fi
+        STATUS="$(cat -- "$GITHUB_WORKSPACE/wx-asan-status.txt")"
+        test "$STATUS" -eq 0
+    - name: Grade ASAN wx Unit Tests
+      run: |
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions "$GITHUB_WORKSPACE/wx-asan-results.txt"
+    - name: Archive ASAN wx Evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: wx-asan-results
+        if-no-files-found: warn
+        retention-days: 14
+        path: |
+          wx-asan-results.txt
+          wx-asan-status.txt
+          wx-asan.log*
