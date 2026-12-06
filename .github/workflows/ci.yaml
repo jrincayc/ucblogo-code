@@ -224,3 +224,74 @@ jobs:
         retention-days: 14
         path: |
           pty-terminal-results.txt
+
+  terminal_asan:
+    name: Build and Test (Terminal ASAN ${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: objects
+          configure_args: --enable-objects
+        - name: no-objects
+          configure_args: --disable-objects
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libncurses-dev
+    - name: Build ASAN Logo
+      env:
+        CFLAGS: -O1 -g3 -fsanitize=address -fno-omit-frame-pointer
+        LDFLAGS: -fsanitize=address
+      run: |
+        autoreconf --install
+        ./configure ${{ matrix.configure_args }} --enable-gitid --disable-wx --disable-docs
+        make ucblogo
+    - name: Run ASAN Unit Tests
+      timeout-minutes: 3
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+        ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:log_path=${{ github.workspace }}/terminal-${{ matrix.name }}-asan.log
+      working-directory: tests
+      run: |
+        set +e
+        timeout 180s \
+          $GITHUB_WORKSPACE/ucblogo UnitTests.lg - \
+          -f "$GITHUB_WORKSPACE/terminal-${{ matrix.name }}-asan-results.txt" \
+          -x
+        STATUS=$?
+        set -e
+        printf '%s\n' "$STATUS" > "$GITHUB_WORKSPACE/terminal-${{ matrix.name }}-asan-status.txt"
+    - name: Reject ASAN Report or Crash
+      run: |
+        if compgen -G 'terminal-${{ matrix.name }}-asan.log*' >/dev/null; then
+          cat terminal-${{ matrix.name }}-asan.log*
+          exit 1
+        fi
+        STATUS="$(cat -- "$GITHUB_WORKSPACE/terminal-${{ matrix.name }}-asan-status.txt")"
+        test "$STATUS" -eq 0
+    - name: Grade ASAN Unit Tests
+      run: |
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions \
+          "$GITHUB_WORKSPACE/terminal-${{ matrix.name }}-asan-results.txt"
+    - name: Archive ASAN Evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: terminal-${{ matrix.name }}-asan-results
+        if-no-files-found: warn
+        retention-days: 14
+        path: |
+          terminal-${{ matrix.name }}-asan-results.txt
+          terminal-${{ matrix.name }}-asan-status.txt
+          terminal-${{ matrix.name }}-asan.log*
