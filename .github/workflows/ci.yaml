@@ -64,11 +64,10 @@ jobs:
         -f $GITHUB_WORKSPACE/logo-unit-test-results.txt
         -x
     - name: Grade Tests
-      # Add an error annotation to the job for each test that failed or had an error.
-      # Fail the step (and job) if any tests failed or had an error.
+      if: always()
       run: |
-        awk '/\.\.\./ && ! /Ok$/{print "::error::"$0}' logo-unit-test-results.txt
-        awk "/\.\.\./ && ! /Ok$/{exit 1}" logo-unit-test-results.txt
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions logo-unit-test-results.txt
     - name: Run wx Smoke Tests
       timeout-minutes: 3
       env:
