@@ -9,9 +9,12 @@
 #include <string.h>
 
 char line[100], line2[100], line3[100];
-char name[30] = "helpfiles/";
-char name2[30] = "helpfiles/";
-char tocname[20], tocname2[20];
+//Note, tocname must be the length of the longest name used + 1 for \0
+//name must be length of tocname + length of "helpfiles/"
+enum { LONGEST_TOCNAME = 20};
+char name[LONGEST_TOCNAME+10+1] = "helpfiles/";
+char name2[LONGEST_TOCNAME+10] = "helpfiles/";
+char tocname[LONGEST_TOCNAME+1], tocname2[LONGEST_TOCNAME];
 
 int main(int argc, char **argv) {
     FILE *in=fopen("usermanual", "r");
