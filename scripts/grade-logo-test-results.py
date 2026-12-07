@@ -147,15 +147,7 @@ def parse_report(path: Path) -> Report:
             continue
 
         if not line.startswith("Tests."):
-            if (
-                name
-                and not any(character.isspace() for character in name)
-                and (
-                    name.startswith(
-                        ("Test.", "Tests", "UnitTest.", "UnitTests.")
-                    )
-                )
-            ):
+            if status:
                 issues.append(
                     ReportIssue(
                         message=f"malformed result line: {line}",
