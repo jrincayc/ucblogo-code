@@ -131,34 +131,40 @@ def parse_report(path: Path) -> Report:
     issues: list[ReportIssue] = []
     for line_number, original in enumerate(text.splitlines(), start=1):
         line = original.strip()
-        if line.startswith("Tests"):
-            if "..." not in line:
-                issues.append(
-                    ReportIssue(
-                        message=f"malformed result line: {line}",
-                        path=path,
-                        line_number=line_number,
-                    )
-                )
-                continue
-            if not line.startswith("Tests."):
-                issues.append(
-                    ReportIssue(
-                        message=f"malformed result line: {line}",
-                        path=path,
-                        line_number=line_number,
-                    )
-                )
-                continue
-
-        if "..." not in line:
-            continue
-        if not line.startswith("Tests."):
-            continue
-
         name_text, separator, status_text = line.partition("...")
         name = name_text.strip()
         status = status_text.strip()
+
+        if not separator:
+            if line.startswith(("Tests.", "Test.", "UnitTest.", "UnitTests.")):
+                issues.append(
+                    ReportIssue(
+                        message=f"malformed result line: {line}",
+                        path=path,
+                        line_number=line_number,
+                    )
+                )
+            continue
+
+        if not line.startswith("Tests."):
+            if (
+                name
+                and not any(character.isspace() for character in name)
+                and (
+                    name.startswith(
+                        ("Test.", "Tests", "UnitTest.", "UnitTests.")
+                    )
+                )
+            ):
+                issues.append(
+                    ReportIssue(
+                        message=f"malformed result line: {line}",
+                        path=path,
+                        line_number=line_number,
+                    )
+                )
+            continue
+
         if (
             not separator
             or not name.startswith("Tests.")

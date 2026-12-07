@@ -44,6 +44,8 @@ jobs:
         x11-utils
         xauth
         xvfb
+    - name: Test Python Result Grader
+      run: python3 -m unittest tests/native/test_grade_logo_test_results.py
     - name: Build Logo
       run: |
         autoreconf --install

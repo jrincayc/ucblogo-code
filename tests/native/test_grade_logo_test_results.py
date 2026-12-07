@@ -154,10 +154,10 @@ class GradeLogoTestResultsTests(unittest.TestCase):
         self.assertIn("malformed", report.issues[0].message.casefold())
 
     def test_rejects_malformed_test_prefixes(self) -> None:
-        """Reject failed or errored records with wrong test prefixes."""
+        """Reject records with wrong test prefixes."""
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name)
-            for status in ("Failed", "Error"):
+            for status in ("Ok", "Failed", "Error"):
                 path = self.write_report(
                     directory,
                     (
