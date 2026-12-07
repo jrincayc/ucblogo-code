@@ -144,6 +144,22 @@ def parse_report(path: Path) -> Report:
                         line_number=line_number,
                     )
                 )
+            else:
+                words = line.rsplit(None, 1)
+                if len(words) == 2 and (
+                    (
+                        words[-1] in VALID_STATUSES
+                        and ":" not in words[0]
+                    )
+                    or "." in words[0]
+                ):
+                    issues.append(
+                        ReportIssue(
+                            message=f"malformed result line: {line}",
+                            path=path,
+                            line_number=line_number,
+                        )
+                    )
             continue
 
         if not line.startswith("Tests."):
@@ -159,8 +175,9 @@ def parse_report(path: Path) -> Report:
         if (
             not separator
             or not name.startswith("Tests.")
-            or len(name) == len("Tests.")
-            or any(character.isspace() for character in name)
+            or len(name_text) == len("Tests.")
+            or any(character.isspace() for character in name_text)
+            or not status_text.startswith((" ", "\t"))
         ):
             issues.append(
                 ReportIssue(
