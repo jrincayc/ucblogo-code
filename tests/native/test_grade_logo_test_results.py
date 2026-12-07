@@ -227,6 +227,37 @@ class GradeLogoTestResultsTests(unittest.TestCase):
                     ExitStatus.FAILURE,
                 )
 
+    def test_rejects_malformed_spacing_and_missing_ellipsis(self) -> None:
+        """Reject spacing and separator variants that never match exactly."""
+        cases = (
+            "Tests.Valid   ... Ok",
+            "Tests.Valid ... Ok",
+            "Tests.Valid...Ok",
+            "Typo.Corrupt Ok",
+            "Typo.Corrupt.. Ok",
+        )
+        with tempfile.TemporaryDirectory() as name:
+            for malformed in cases:
+                path = self.write_report(
+                    Path(name),
+                    (
+                        "Tests.Valid... Ok\n"
+                        f"{malformed}\n"
+                    ),
+                )
+                report = parse_report(path)
+
+                self.assertEqual(report.passed_count, 1)
+                self.assertEqual(report.issue_count, 1)
+                self.assertIn(
+                    "malformed",
+                    report.issues[0].message.casefold(),
+                )
+                self.assertEqual(
+                    main([str(path)]),
+                    ExitStatus.FAILURE,
+                )
+
     def test_rejects_test_line_missing_ellipsis(self) -> None:
         """Reject a test-like line that lacks the ellipsis separator."""
         with tempfile.TemporaryDirectory() as name:
