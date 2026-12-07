@@ -203,6 +203,30 @@ class GradeLogoTestResultsTests(unittest.TestCase):
                     ExitStatus.FAILURE,
                 )
 
+    def test_rejects_arbitrary_prefix_with_missing_status(self) -> None:
+        """Reject arbitrary ellipsis prefixes even without a status."""
+        with tempfile.TemporaryDirectory() as name:
+            for suffix in ("", "   "):
+                path = self.write_report(
+                    Path(name),
+                    (
+                        "Tests.Valid... Ok\n"
+                        f"Typo.Corrupt...{suffix}\n"
+                    ),
+                )
+                report = parse_report(path)
+
+                self.assertEqual(report.passed_count, 1)
+                self.assertEqual(report.issue_count, 1)
+                self.assertIn(
+                    "malformed",
+                    report.issues[0].message.casefold(),
+                )
+                self.assertEqual(
+                    main([str(path)]),
+                    ExitStatus.FAILURE,
+                )
+
     def test_rejects_test_line_missing_ellipsis(self) -> None:
         """Reject a test-like line that lacks the ellipsis separator."""
         with tempfile.TemporaryDirectory() as name:
