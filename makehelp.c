@@ -11,7 +11,7 @@
 char line[100], line2[100], line3[100];
 //Note, tocname must be the length of the longest name used + 1 for \0
 //name must be length of tocname + length of "helpfiles/"
-const int LONGEST_TOCNAME = 20;
+enum { LONGEST_TOCNAME = 20};
 char name[LONGEST_TOCNAME+10+1] = "helpfiles/";
 char name2[LONGEST_TOCNAME+10] = "helpfiles/";
 char tocname[LONGEST_TOCNAME+1], tocname2[LONGEST_TOCNAME];
