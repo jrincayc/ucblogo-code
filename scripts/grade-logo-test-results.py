@@ -147,14 +147,13 @@ def parse_report(path: Path) -> Report:
             continue
 
         if not line.startswith("Tests."):
-            if status:
-                issues.append(
-                    ReportIssue(
-                        message=f"malformed result line: {line}",
-                        path=path,
-                        line_number=line_number,
-                    )
+            issues.append(
+                ReportIssue(
+                    message=f"malformed result line: {line}",
+                    path=path,
+                    line_number=line_number,
                 )
+            )
             continue
 
         if (
