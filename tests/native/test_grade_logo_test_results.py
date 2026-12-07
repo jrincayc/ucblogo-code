@@ -153,6 +153,31 @@ class GradeLogoTestResultsTests(unittest.TestCase):
         self.assertEqual(report.issue_count, 1)
         self.assertIn("malformed", report.issues[0].message.casefold())
 
+    def test_rejects_malformed_test_prefixes(self) -> None:
+        """Reject failed or errored records with wrong test prefixes."""
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            for status in ("Failed", "Error"):
+                path = self.write_report(
+                    directory,
+                    (
+                        "Tests.Valid... Ok\n"
+                        f"Test.Typo... {status}\n"
+                    ),
+                )
+                report = parse_report(path)
+
+                self.assertEqual(report.passed_count, 1)
+                self.assertEqual(report.issue_count, 1)
+                self.assertIn(
+                    "malformed",
+                    report.issues[0].message.casefold(),
+                )
+                self.assertEqual(
+                    main([str(path)]),
+                    ExitStatus.FAILURE,
+                )
+
     def test_rejects_test_line_missing_ellipsis(self) -> None:
         """Reject a test-like line that lacks the ellipsis separator."""
         with tempfile.TemporaryDirectory() as name:
@@ -249,7 +274,7 @@ class GradeLogoTestResultsTests(unittest.TestCase):
         self.assertEqual(report.failed_count, 1)
         self.assertEqual(report.issue_count, 0)
 
-    def test_multiline_expected_error_text_is_not_a_result_status(self) -> None:
+    def test_multiline_expected_error_not_a_status(self) -> None:
         """Do not reinterpret ordinary multiline expected-error text."""
         with tempfile.TemporaryDirectory() as name:
             path = self.write_report(
