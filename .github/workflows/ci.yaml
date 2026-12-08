@@ -108,6 +108,8 @@ jobs:
       run: |
         autoreconf --install
         ./configure --enable-objects --enable-gitid --disable-wx --disable-docs
+        grep -Fx '#define HAVE_TERMIOS_H 1' config.h
+        ! grep -Eq '^#define HAVE_TERMIO_H([[:space:]]|$)' config.h
         grep -Fx '#define OBJECTS 1' config.h
         ! grep -Fx '#define HAVE_WX 1' config.h
         make
