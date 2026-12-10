@@ -21,6 +21,7 @@ MAKE "Tests.Random [
   Tests.Random.RandomNumDyadic
   Tests.Random.RandomNumDyadicNegative
   Tests.Random.RandomNumDyadicBadRange
+  Tests.Random.Rerandom
 ]
 
 ;; Test Suite setup procedure, main entry
@@ -80,4 +81,37 @@ TO Tests.Random.RandomNumDyadicBadRange
   ; for parameter checks handled in procedure logic
   OUTPUT (AND [NOT EMPTY? :err]
               [EQUAL? FIRST :err 4])
+END
+
+TO Tests.Random.RerandomSequence
+  LOCALMAKE "sequence []
+  REPEAT 16 [MAKE "sequence LPUT (RANDOM 100000) :sequence]
+  OUTPUT :sequence
+END
+
+TO Tests.Random.Rerandom
+  (RERANDOM 12345)
+  LOCALMAKE "positive1 (Tests.Random.RerandomSequence)
+  (RERANDOM 12345)
+  LOCALMAKE "positive2 (Tests.Random.RerandomSequence)
+
+  RERANDOM
+  LOCALMAKE "default1 (Tests.Random.RerandomSequence)
+  RERANDOM
+  LOCALMAKE "default2 (Tests.Random.RerandomSequence)
+
+  (RERANDOM 0)
+  LOCALMAKE "zero1 (Tests.Random.RerandomSequence)
+  (RERANDOM 0)
+  LOCALMAKE "zero2 (Tests.Random.RerandomSequence)
+
+  (RERANDOM -12345)
+  LOCALMAKE "negative1 (Tests.Random.RerandomSequence)
+  (RERANDOM -12345)
+  LOCALMAKE "negative2 (Tests.Random.RerandomSequence)
+
+  OUTPUT (AND [EQUAL? :positive1 :positive2]
+              [EQUAL? :default1 :default2]
+              [EQUAL? :zero1 :zero2]
+              [EQUAL? :negative1 :negative2])
 END
