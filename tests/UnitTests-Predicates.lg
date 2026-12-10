@@ -24,6 +24,13 @@ MAKE "Tests.Predicates [
   Tests.Predicates.LessEqual?
   Tests.Predicates.GreaterEqualP
   Tests.Predicates.GreaterEqual?
+  Tests.Predicates.MemberList
+  Tests.Predicates.MemberWord
+  Tests.Predicates.MemberArray
+  Tests.Predicates.MemberArrayError
+  Tests.Predicates.Substring
+  Tests.Predicates.MemberAggregate
+  Tests.Predicates.MemberCaseIgnored
  ]
 
 ;; Test Suite setup procedure, main entry 
@@ -96,4 +103,56 @@ to Tests.Predicates.GreaterEqual?
   OUTPUT (AND [GreaterEqual? 2 2]
               [GreaterEqual? 1 0]
               [GreaterEqual? -1 -1])
+end
+
+to Tests.Predicates.MemberList
+  OUTPUT (AND [(MEMBERP "b [a b c])]
+              [NOT (MEMBERP "x [a b c])]
+              [EQUALP (MEMBER "b [a b c]) [b c]]
+              [EQUALP (MEMBER "x [a b c]) []])
+end
+
+to Tests.Predicates.MemberWord
+  OUTPUT (AND [(MEMBERP "b "abc)]
+              [NOT (MEMBERP "x "abc)])
+end
+
+to Tests.Predicates.MemberArray
+  OUTPUT (AND [(MEMBERP "b {a b c})]
+              [NOT (MEMBERP "x {a b c})])
+end
+
+to Tests.Predicates.MemberArrayError
+  CATCH "Error [ MEMBER "b {a b c} ]
+  LOCALMAKE "err ERROR
+
+  ; BAD_DATA_UNREC is message 4
+  OUTPUT (AND [NOT EMPTY? :err]
+              [EQUAL? FIRST :err 4])
+end
+
+to Tests.Predicates.Substring
+  OUTPUT (AND [(SUBSTRINGP "b "abc)]
+              [NOT (SUBSTRINGP "z "abc)])
+end
+
+to Tests.Predicates.MemberAggregate
+  OUTPUT (AND [NOT (MEMBERP [a] [a b])]
+              [NOT (SUBSTRINGP [a] "abc)])
+end
+
+to Tests.Predicates.MemberCaseIgnored
+  LOCALMAKE "oldCaseIgnoredp :Caseignoredp
+  MAKE "Caseignoredp "True
+  LOCALMAKE "caseIgnoredTrue (AND [(MEMBERP "B "abc)]
+                                   [(MEMBER? "B "abc)]
+                                   [(SUBSTRINGP "BC "AbC)]
+                                   [(SUBSTRING? "BC "AbCd)])
+  MAKE "Caseignoredp "False
+  LOCALMAKE "caseIgnoredFalse (AND [NOT (MEMBERP "B "abc)]
+                                    [NOT (MEMBER? "B "abc)]
+                                    [NOT (SUBSTRINGP "BC "AbC)]
+                                    [NOT (SUBSTRING? "BC "AbCd)])
+  MAKE "Caseignoredp :oldCaseIgnoredp
+  OUTPUT (AND :caseIgnoredTrue :caseIgnoredFalse)
 end
