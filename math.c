@@ -124,16 +124,16 @@ NODE *lrandom(NODE *arg) {
 }
 
 NODE *lrerandom(NODE *arg) {
-	int seed=1;
+	unsigned int seed = 1U;
 
 	if (arg != NIL) {
-		seed = int_arg(arg);
+		seed = (unsigned int)int_arg(arg);
 	}
 	if (NOT_THROWING) {
 #ifdef HAVE_SRANDOM
-		srandom((int)seed);
+		srandom(seed);
 #else
-		srand((int)seed);
+		srand(seed);
 #endif
 	}
 	return(UNBOUND);
