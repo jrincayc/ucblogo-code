@@ -40,8 +40,8 @@ MOSTLYCLEANFILES = git.c
 .PHONY: FORCE
 FORCE:
 git.c: FORCE
-	echo 'char* GIT = "('`git describe --always||echo -n NA`')";' > git-c-temp
-	if cmp --quiet git-c-temp $@; then echo "$@ already up to date"; else echo "Refreshing $@"; mv git-c-temp $@; fi
+	$(AM_V_GEN)echo 'char* GIT = "('`git describe --always||echo -n NA`')";' > git-c-temp
+	$(AM_V_at)if cmp --quiet git-c-temp "$@"; then echo "$@ already up to date"; else echo "Refreshing $@"; mv git-c-temp "$@"; fi
 
 if WX
 # need C++ linker
@@ -81,7 +81,8 @@ EXTRA_DIST = eval.h globals.h gpl_text.h LogoFrame.h logo.h		\
 # Source for utility program for regenerating ./helpfiles/ from ./usermanual
 # See below; needs to run in build environment.
 EXTRA_DIST += makehelp.c
-CLEANFILES = makehelp
+noinst_PROGRAMS = makehelp
+makehelp_SOURCES = makehelp.c
 
 # Misc information, documentation, historical files, etc
 EXTRA_DIST += changes.txt config.h.msys diffscript.pl .gitignore	\
@@ -110,11 +111,11 @@ helpfiles/HELPCONTENTS helpfiles/ALL_NAMES: regenerate-help-index
 
 regenerate-help-index: makehelp usermanual
 	@echo "Regenerates entire contents of helpfiles/, including index, from usermanual."
-	./makehelp
+	$(AM_V_GEN) ./makehelp
 	@echo "Grave accent as filename is impossible with automake so work around it."
-	mv -v helpfiles/'`' helpfiles/RENAME-GRAVE-ACCENT
-	LC_ALL=C sort helptemp | pr -5 -t -l999 -w80 >> helpfiles/HELPCONTENTS
-	-rm helptemp
+	$(AM_V_at) mv -v helpfiles/'`' helpfiles/RENAME-GRAVE-ACCENT
+	$(AM_V_at) LC_ALL=C sort helptemp | pr -5 -t -l999 -w80 >> helpfiles/HELPCONTENTS
+	$(AM_V_at) -rm helptemp
 
 all: regenerate-help-index
 
