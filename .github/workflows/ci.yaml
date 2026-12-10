@@ -11,15 +11,16 @@ on:
 
 env:
   WX_WIDGETS_VERSION: 3.2.9
+  PYTHON3_PIL_VERSION: 12.1.1-2ubuntu1.6
 
 jobs:
   build_and_test:
+    timeout-minutes: 10
     strategy:
       matrix:
         wx_version: [ libwxgtk3.2-dev ]
     name: Build and Test
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v4
@@ -38,10 +39,18 @@ jobs:
         libgtk-3-dev
         ${{ matrix.wx_version }}
         libnotify-dev
+        python3-pil=${{ env.PYTHON3_PIL_VERSION }}
+        x11-apps
+        x11-utils
+        xauth
+        xvfb
+    - name: Test Python Result Grader
+      run: python3 -m unittest tests/native/test_grade_logo_test_results.py
     - name: Build Logo
       run: |
         autoreconf --install
         ./configure --enable-objects --enable-gitid --disable-docs
+        grep -Fx '#define HAVE_WX 1' config.h
         make
     - name: Run Tests
       timeout-minutes: 2
@@ -57,14 +66,301 @@ jobs:
         -f $GITHUB_WORKSPACE/logo-unit-test-results.txt
         -x
     - name: Grade Tests
-      # Add an error annotation to the job for each test that failed or had an error.
-      # Fail the step (and job) if any tests failed or had an error.
+      # Run after UnitTests even if it fails; emit error annotations and fail for test or report failures.
+      if: always()
       run: |
-        awk '/\.\.\./ && ! /Ok$/{print "::error::"$0}' logo-unit-test-results.txt
-        awk "/\.\.\./ && ! /Ok$/{exit 1}" logo-unit-test-results.txt
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions logo-unit-test-results.txt
+    - name: Run wx Smoke Tests
+      timeout-minutes: 3
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+        TMPDIR: ${{ github.workspace }}/reports/wx-smoke
+      run: |
+        python3 -u tests/native/wx_smoke.py "$GITHUB_WORKSPACE/ucblogo" "$TMPDIR"
     - name: Archive Test Results
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: Logo Unit Test Results with ${{ matrix.wx_version }}
-        path: logo-unit-test-results.txt
+        name: wx-smoke-and-unit-test-results-${{ matrix.wx_version }}
+        if-no-files-found: error
+        retention-days: 14
+        path: |
+          logo-unit-test-results.txt
+          reports/wx-smoke/**
+
+  terminal_objects:
+    name: Build and Test (Terminal Objects)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libncurses-dev
+    - name: Build Logo
+      run: |
+        autoreconf --install
+        ./configure --enable-objects --enable-gitid --disable-wx --disable-docs
+        grep -Fx '#define HAVE_TERMIOS_H 1' config.h
+        ! grep -Eq '^#define HAVE_TERMIO_H([[:space:]]|$)' config.h
+        grep -Fx '#define OBJECTS 1' config.h
+        ! grep -Fx '#define HAVE_WX 1' config.h
+        make
+        make regenerate-help-index
+    - name: Run Tests
+      timeout-minutes: 2
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+      working-directory: tests
+      run: >
+        $GITHUB_WORKSPACE/ucblogo UnitTests.lg
+        -
+        -f $GITHUB_WORKSPACE/terminal-unit-test-results.txt
+        -x
+    - name: Grade Tests
+      run: |
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions $GITHUB_WORKSPACE/terminal-unit-test-results.txt
+    - name: Archive Test Results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: terminal-objects-unit-test-results
+        if-no-files-found: error
+        retention-days: 14
+        path: |
+          terminal-unit-test-results.txt
+
+  terminal_no_objects:
+    name: Build and Test (Terminal No Objects)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libncurses-dev
+    - name: Build Logo
+      run: |
+        autoreconf --install
+        ./configure --enable-gitid --disable-objects --disable-wx --disable-docs
+        ! grep -Fx '#define OBJECTS 1' config.h
+        ! grep -Fx '#define HAVE_WX 1' config.h
+        make
+        make regenerate-help-index
+    - name: Run Tests
+      timeout-minutes: 2
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+      working-directory: tests
+      run: >
+        $GITHUB_WORKSPACE/ucblogo UnitTests.lg
+        -
+        -f $GITHUB_WORKSPACE/terminal-noobjects-unit-test-results.txt
+        -x
+    - name: Grade Tests
+      run: |
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions $GITHUB_WORKSPACE/terminal-noobjects-unit-test-results.txt
+    - name: Archive Test Results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: terminal-noobjects-unit-test-results
+        if-no-files-found: error
+        retention-days: 14
+        path: |
+          terminal-noobjects-unit-test-results.txt
+
+  terminal_pty:
+    name: Terminal PTY Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libncurses-dev
+    - name: Build Logo
+      run: |
+        autoreconf --install
+        ./configure --enable-objects --enable-gitid --disable-wx --disable-docs
+        grep -Fx '#define OBJECTS 1' config.h
+        ! grep -Fx '#define HAVE_WX 1' config.h
+        make
+    - name: Run PTY Smoke
+      timeout-minutes: 2
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+      run: |
+        python3 tests/native/pty_terminal.py \
+          "$GITHUB_WORKSPACE/ucblogo" \
+          --report "$GITHUB_WORKSPACE/pty-terminal-results.txt"
+    - name: Archive Test Results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: terminal-pty-results
+        if-no-files-found: error
+        retention-days: 14
+        path: |
+          pty-terminal-results.txt
+
+  terminal_asan:
+    name: Build and Test (Terminal ASAN ${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: objects
+          configure_args: --enable-objects
+        - name: no-objects
+          configure_args: --disable-objects
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libncurses-dev
+    - name: Build ASAN Logo
+      env:
+        CFLAGS: -O1 -g3 -fsanitize=address -fno-omit-frame-pointer
+        LDFLAGS: -fsanitize=address
+      run: |
+        autoreconf --install
+        ./configure ${{ matrix.configure_args }} --enable-gitid --disable-wx --disable-docs
+        make ucblogo
+    - name: Run ASAN Unit Tests
+      timeout-minutes: 3
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+        ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:log_path=${{ github.workspace }}/terminal-${{ matrix.name }}-asan.log
+      working-directory: tests
+      run: |
+        set +e
+        timeout 180s \
+          $GITHUB_WORKSPACE/ucblogo UnitTests.lg - \
+          -f "$GITHUB_WORKSPACE/terminal-${{ matrix.name }}-asan-results.txt" \
+          -x
+        STATUS=$?
+        set -e
+        printf '%s\n' "$STATUS" > "$GITHUB_WORKSPACE/terminal-${{ matrix.name }}-asan-status.txt"
+    - name: Reject ASAN Report or Crash
+      run: |
+        if compgen -G 'terminal-${{ matrix.name }}-asan.log*' >/dev/null; then
+          cat terminal-${{ matrix.name }}-asan.log*
+          exit 1
+        fi
+        STATUS="$(cat -- "$GITHUB_WORKSPACE/terminal-${{ matrix.name }}-asan-status.txt")"
+        test "$STATUS" -eq 0
+    - name: Grade ASAN Unit Tests
+      run: |
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions \
+          "$GITHUB_WORKSPACE/terminal-${{ matrix.name }}-asan-results.txt"
+    - name: Archive ASAN Evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: terminal-${{ matrix.name }}-asan-results
+        if-no-files-found: warn
+        retention-days: 14
+        path: |
+          terminal-${{ matrix.name }}-asan-results.txt
+          terminal-${{ matrix.name }}-asan-status.txt
+          terminal-${{ matrix.name }}-asan.log*
+
+  asan_wx:
+    name: Build and Test (ASAN wx)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+    - name: Update Package Info
+      run: |
+        sudo apt-get update
+    - name: Install Dependencies
+      run: >
+        sudo apt-get install
+        autoconf-archive
+        libgtk-3-dev
+        libwxgtk3.2-dev
+        libnotify-dev
+        xauth
+        xvfb
+    - name: Build ASAN wx Logo
+      env:
+        CFLAGS: -O1 -g3 -fsanitize=address -fno-omit-frame-pointer
+        CXXFLAGS: -O1 -g3 -fsanitize=address -fno-omit-frame-pointer
+        LDFLAGS: -fsanitize=address
+      run: |
+        autoreconf --install
+        ./configure --enable-objects --enable-gitid --disable-docs
+        grep -Fx '#define HAVE_WX 1' config.h
+        make ucblogo
+    - name: Run ASAN wx Unit Tests
+      timeout-minutes: 3
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+        ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:log_path=${{ github.workspace }}/wx-asan.log
+      working-directory: tests
+      run: |
+        set +e
+        timeout 180s \
+          xvfb-run -a -e /dev/stdout \
+          $GITHUB_WORKSPACE/ucblogo UnitTests.lg - \
+          -f "$GITHUB_WORKSPACE/wx-asan-results.txt" \
+          -x
+        STATUS=$?
+        set -e
+        printf '%s\n' "$STATUS" > "$GITHUB_WORKSPACE/wx-asan-status.txt"
+    - name: Reject ASAN Report or Crash
+      run: |
+        if compgen -G 'wx-asan.log*' >/dev/null; then
+          cat wx-asan.log*
+          exit 1
+        fi
+        STATUS="$(cat -- "$GITHUB_WORKSPACE/wx-asan-status.txt")"
+        test "$STATUS" -eq 0
+    - name: Grade ASAN wx Unit Tests
+      run: |
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions "$GITHUB_WORKSPACE/wx-asan-results.txt"
+    - name: Archive ASAN wx Evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: wx-asan-results
+        if-no-files-found: warn
+        retention-days: 14
+        path: |
+          wx-asan-results.txt
+          wx-asan-status.txt
+          wx-asan.log*
