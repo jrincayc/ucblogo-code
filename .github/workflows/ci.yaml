@@ -11,6 +11,7 @@ on:
 
 env:
   WX_WIDGETS_VERSION: 3.2.9
+  PYTHON3_PIL_VERSION: 12.1.1-2ubuntu1.6
 
 jobs:
   build_and_test:
@@ -19,7 +20,7 @@ jobs:
       matrix:
         wx_version: [ libwxgtk3.2-dev ]
     name: Build and Test
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v4
@@ -38,7 +39,7 @@ jobs:
         libgtk-3-dev
         ${{ matrix.wx_version }}
         libnotify-dev
-        python3-pil
+        python3-pil=${{ env.PYTHON3_PIL_VERSION }}
         x11-apps
         x11-utils
         xauth
@@ -90,7 +91,7 @@ jobs:
 
   terminal_objects:
     name: Build and Test (Terminal Objects)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - name: Checkout Repository
@@ -139,7 +140,7 @@ jobs:
 
   terminal_no_objects:
     name: Build and Test (Terminal No Objects)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - name: Checkout Repository
@@ -186,7 +187,7 @@ jobs:
 
   terminal_pty:
     name: Terminal PTY Smoke
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - name: Checkout Repository
@@ -226,7 +227,7 @@ jobs:
 
   terminal_asan:
     name: Build and Test (Terminal ASAN ${{ matrix.name }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -297,7 +298,7 @@ jobs:
 
   asan_wx:
     name: Build and Test (ASAN wx)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - name: Checkout Repository
