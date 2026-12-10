@@ -66,3 +66,12 @@ configure files.
 For getting UCBLogo previous versions such as version 6.0 if you're running wxWidgets or 5.4 if not, please visit [Brian Harvey's UCBLogo GitHub repository](https://github.com/brianharvey/UCBLogo).
 
 The distribution for frozen platforms includes version 5.3 for DOS and Mac Classic (pre-OS X) still may be reached at [Brian Harvey's personal page](https://people.eecs.berkeley.edu/~bh/).
+
+## AI generated contributions
+
+AI generated contributions are allowed, but AI generated PRs should:
+
+ * cover only one logical task/issue
+ * be small enough to be reviewable by humans
+ * explain what is being changed and why
+
