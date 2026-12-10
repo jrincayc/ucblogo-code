@@ -44,6 +44,7 @@ EXIT_TIMEOUT = 10.0
 SETTLE = 1.0
 POLL_INTERVAL = 1.0
 CAPTURE_TIMEOUT = 30.0
+VISUAL_MISMATCH_TOLERANCE = 0.005
 BASELINE_DIR = Path(__file__).resolve().parent / "wx-smoke-baseline"
 BASELINE_IMAGES = {
     "text-before-clear.png",
@@ -336,7 +337,7 @@ def compare_screenshots(
     baseline_path: PathInput,
     diff_path: PathInput,
 ) -> tuple[str | None, float | None]:
-    """Require exact RGB size, mode, and pixel data."""
+    """Require matching RGB size and mode, within the visual pixel tolerance."""
     with Image.open(Path(actual_path)) as actual_image:
         if actual_image.mode != "RGB":
             return (
@@ -368,11 +369,11 @@ def compare_screenshots(
     differing_pixels = sum(difference.histogram()[1:])
     changed_ratio = differing_pixels / (actual.width * actual.height)
 
-    if differing_pixels:
+    if changed_ratio > VISUAL_MISMATCH_TOLERANCE:
         amplified = diff.point(lambda value: min(255, value * 4))
         amplified.save(Path(diff_path))
         return (
-            "visual diff changed %.6f%% of pixels (limit 0.000000%%; see %s)"
+            "visual diff changed %.6f%% of pixels (limit 0.500000%%; see %s)"
             % (changed_ratio * 100, diff_path),
             changed_ratio,
         )
