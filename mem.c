@@ -979,12 +979,9 @@ void check_reserve_tank(void) {
     if (reserve_tank == NIL) fill_reserve_tank();
 }
 
-NODE *lasanstatus(NODE *args) {
 #ifdef __SANITIZE_ADDRESS__
+NODE *lasanstatus(NODE *args) {
     return TrueName();
-#else
-    return FalseName();
-#endif
 }
 
 /*
@@ -1007,7 +1004,6 @@ NODE *lasanstatus(NODE *args) {
  *   -4  unable to allocate 16 free nodes
  */
 __attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
-#ifdef __SANITIZE_ADDRESS__
     /* The only intended GC roots for the test nodes are held[] below. */
     NODE * volatile held[16];
     void *fake_stack;
@@ -1106,8 +1102,5 @@ __attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
 
     /* 0 through 16: number of isolated NODEs that survived the full GC. */
     return make_intnode((FIXNUM)survivors);
-#else
-    /* -1: this executable was not built with ASAN. */
-    return make_intnode(-1L);
-#endif
 }
+#endif

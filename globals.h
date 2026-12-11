@@ -111,8 +111,10 @@ extern void mark(NODE *);
 extern void gc(BOOLEAN);
 extern NODE *lgc(NODE *);
 extern NODE *lnodes(NODE *);
+#ifdef __SANITIZE_ADDRESS__
 extern NODE *lasanstatus(NODE *);
 extern NODE *lasanfakestackgc(NODE *);
+#endif
 extern NODE *lsetsegsz(NODE *);
 extern void fill_reserve_tank(void);
 extern void use_reserve_tank(void);
