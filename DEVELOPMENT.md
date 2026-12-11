@@ -6,14 +6,18 @@ The tests are in the directory tests.
 
 ```bash
 cd tests
-../ucblogo UnitTests.lg - -f test_output.txt -x
+LOGOLIB=../logolib ../ucblogo UnitTests.lg - -f test_output.txt -x
 tail test_output.txt
+grep '\.\.\.' test_output.txt | grep -v 'Ok$'
 ```
 
-The `test_output.txt` should end with `All tests completed.`
+The `test_output.txt` should end with `All tests completed.` and the
+`grep` should print nothing; any lines it prints are failed tests.
 
-They can also be run by starting Logo, Loading the Logo Session
-`UnitTests.lg` and then typing `runAll`
+In the wx version, you can also start Logo, choose **File > Load Logo
+Session**, pick `tests/UnitTests.lg`, and type `runAll`. Don't save the
+session afterwards, as that would overwrite `UnitTests.lg`. If Logo
+asks to save when you quit, answer No.
 
 ## AI generated contributions
 
