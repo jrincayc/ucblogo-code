@@ -28,7 +28,11 @@ AI generated contributions are allowed, but AI generated PRs should:
  * explain what is being changed and why
  * say what was tested, how, and what wasn't
 
-Also, the AI or the human should be available to answer questions and
+AI generated contributions should say something like "AI was used" or
+"Gemma 4 created some of the code", or have Co-Authored-By tags or
+similar.
+
+The AI or the human should be available to answer questions and
 make changes to the PR when requested.
 
 Lastly, my (jrincayc's) personal CLAUDE.md has both "I don't think
