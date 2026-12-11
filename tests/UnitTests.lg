@@ -115,7 +115,12 @@ LOAD "UnitTests-Macros.lg
 LOAD "UnitTests-Predicates.lg
 LOAD "UnitTests-Random.lg
 LOAD "UnitTests-MemMgr.lg
-LOAD "UnitTests-OOP.lg
+; The OOP primitives only exist if configured with --enable-objects
+IFELSE PRIMITIVEP "kindof [
+  LOAD "UnitTests-OOP.lg
+] [
+  PRINT [Skipping OOP tests: objects are not enabled.]
+]
 LOAD "UnitTests-Control.lg
 
 
