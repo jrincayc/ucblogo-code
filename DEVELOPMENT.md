@@ -22,6 +22,7 @@ AI generated contributions are allowed, but AI generated PRs should:
  * cover only one logical task/issue
  * be small enough to be reviewable by humans
  * explain what is being changed and why
+ * say what was tested, how, and what wasn't
 
 Also, the AI or the human should be available to answer questions and
 make changes to the PR when requested.
