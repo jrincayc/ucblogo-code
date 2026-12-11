@@ -11,15 +11,16 @@ on:
 
 env:
   WX_WIDGETS_VERSION: 3.2.9
+  PYTHON3_PIL_VERSION: 12.1.1-2ubuntu1.6
 
 jobs:
   build_and_test:
+    timeout-minutes: 10
     strategy:
       matrix:
         wx_version: [ libwxgtk3.2-dev ]
     name: Build and Test
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     steps:
     - name: Checkout Repository
       uses: actions/checkout@v4
@@ -38,10 +39,18 @@ jobs:
         libgtk-3-dev
         ${{ matrix.wx_version }}
         libnotify-dev
+        python3-pil=${{ env.PYTHON3_PIL_VERSION }}
+        x11-apps
+        x11-utils
+        xauth
+        xvfb
+    - name: Test Python Result Grader
+      run: python3 -m unittest tests/native/test_grade_logo_test_results.py
     - name: Build Logo
       run: |
         autoreconf --install
         ./configure --enable-objects --enable-gitid --disable-docs
+        grep -Fx '#define HAVE_WX 1' config.h
         make
     - name: Run Tests
       timeout-minutes: 2
@@ -57,14 +66,25 @@ jobs:
         -f $GITHUB_WORKSPACE/logo-unit-test-results.txt
         -x
     - name: Grade Tests
-      # Add an error annotation to the job for each test that failed or had an error.
-      # Fail the step (and job) if any tests failed or had an error.
+      # Run after UnitTests even if it fails; emit error annotations and fail for test or report failures.
+      if: always()
       run: |
-        awk '/\.\.\./ && ! /Ok$/{print "::error::"$0}' logo-unit-test-results.txt
-        awk "/\.\.\./ && ! /Ok$/{exit 1}" logo-unit-test-results.txt
+        python3 scripts/grade-logo-test-results.py \
+          --github-actions logo-unit-test-results.txt
+    - name: Run wx Smoke Tests
+      timeout-minutes: 3
+      env:
+        LOGOLIB: ${{ github.workspace }}/logolib
+        TMPDIR: ${{ github.workspace }}/reports/wx-smoke
+      run: |
+        python3 -u tests/native/wx_smoke.py "$GITHUB_WORKSPACE/ucblogo" "$TMPDIR"
     - name: Archive Test Results
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: Logo Unit Test Results with ${{ matrix.wx_version }}
-        path: logo-unit-test-results.txt
+        name: wx-smoke-and-unit-test-results-${{ matrix.wx_version }}
+        if-no-files-found: error
+        retention-days: 14
+        path: |
+          logo-unit-test-results.txt
+          reports/wx-smoke/**
