@@ -34,3 +34,8 @@ Makefile.in
 git.c
 logo_win.res
 *.dSYM/
+
+# Python bytecode and mypy cache
+__pycache__/
+*.py[cod]
+.mypy_cache/
