@@ -98,6 +98,10 @@ void internal_hideturtle(void);
 
 int max_palette_slot = 0;
 
+/* Headroom safe_to_save() keeps free in the record buffer.  A backend whose
+   GR_SIZE is not larger than this (nographics.h: 1) cannot record at all. */
+#define GR_SLACK 300
+
 char record_buffer[GR_SIZE];
 char *record = 0;
 FIXNUM record_index = 0;
@@ -153,7 +157,7 @@ void draw_turtle(void) {
     return;
 #endif
 
-#if !defined(HAVE_WX) && !defined(WIN32) && !defined(x_window)
+#if GR_SIZE <= GR_SLACK
     // No real graphics backend (headless/nographics build): there is no
     // turtle icon to actually draw, and the recursive forward(-1)/
     // forward(1) calls below (used elsewhere to erase/redraw the turtle
@@ -754,7 +758,7 @@ void cs_helper(int centerp) {
         turtle_shown = TRUE;
     }
     draw_turtle();
-#if !defined(HAVE_WX) && !defined(WIN32) && !defined(x_window)
+#if GR_SIZE <= GR_SLACK
     done_drawing;
     return;
 #endif
@@ -1664,7 +1668,7 @@ NODE *lprinttext(NODE *args) {
 BOOLEAN safe_to_save(void) {
     char *newbuf;
 
-#if !defined(HAVE_WX) && !defined(WIN32) && !defined(x_window)
+#if GR_SIZE <= GR_SLACK
     // No real graphics backend (headless/nographics build): nographics.h
     // defines GR_SIZE as 1, so record_buffer (declared as
     // char record_buffer[GR_SIZE]) is a single byte -- yet the code below
@@ -1684,7 +1688,7 @@ BOOLEAN safe_to_save(void) {
 	record_index = One;
 	return TRUE;
     }
-    if (record_index < (GR_SIZE - 300)) return TRUE;	/* room here */
+    if (record_index < (GR_SIZE - GR_SLACK)) return TRUE;	/* room here */
     if (*(char **)(record) != 0) {    /* already allocated next one */
 	*(record + record_index) = NEXTBUFFER;
 	record = *(char **)(record);
