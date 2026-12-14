@@ -754,6 +754,10 @@ void cs_helper(int centerp) {
         turtle_shown = TRUE;
     }
     draw_turtle();
+#if !defined(HAVE_WX) && !defined(WIN32) && !defined(x_window)
+    done_drawing;
+    return;
+#endif
     save_pen(&orig_pen);
     p_info_x(orig_pen) = g_round(screen_x_coord);
     p_info_y(orig_pen) = g_round(screen_y_coord);

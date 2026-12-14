@@ -117,6 +117,7 @@ LOAD "UnitTests-Random.lg
 LOAD "UnitTests-MemMgr.lg
 LOAD "UnitTests-OOP.lg
 LOAD "UnitTests-Control.lg
+LOAD "UnitTests-Turtle.lg
 
 
 ;; Process any command line options
