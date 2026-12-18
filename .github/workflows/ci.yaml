@@ -58,8 +58,10 @@ jobs:
         -x
     - name: Grade Tests
       # Add an error annotation to the job for each test that failed or had an error.
-      # Fail the step (and job) if any tests failed or had an error.
+      # Fail the step (and job) if any tests failed or had an error, or if the
+      # test run stopped before finishing.
       run: |
+        grep -q "All tests completed." logo-unit-test-results.txt || { echo "::error::The test run did not finish"; exit 1; }
         awk '/\.\.\./ && ! /Ok$/{print "::error::"$0}' logo-unit-test-results.txt
         awk "/\.\.\./ && ! /Ok$/{exit 1}" logo-unit-test-results.txt
     - name: Archive Test Results
