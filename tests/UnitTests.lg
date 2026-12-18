@@ -122,6 +122,7 @@ IFELSE PRIMITIVEP "kindof [
   PRINT [Skipping OOP tests: objects are not enabled.]
 ]
 LOAD "UnitTests-Control.lg
+LOAD "UnitTests-Turtle.lg
 
 
 ;; Process any command line options

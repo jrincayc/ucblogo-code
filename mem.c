@@ -29,6 +29,15 @@
 #include "globals.h"
 extern NODE *stack, *numstack, *expresn, *val, *parm, *catch_tag, *arg;
 
+#ifdef __SANITIZE_ADDRESS__
+#include <sanitizer/asan_interface.h>
+#define POISON_NODE(nd) (ASAN_POISON_MEMORY_REGION(&((nd)->nunion), sizeof((nd)->nunion)))
+#define UNPOISON_NODE(nd) (ASAN_UNPOISON_MEMORY_REGION(&((nd)->nunion), sizeof((nd)->nunion)))
+#else
+#define POISON_NODE(nd) ((void)0)
+#define UNPOISON_NODE(nd) ((void)0)
+#endif
+
 #ifdef PUNY
 #define GCMAX 1000
 #else
@@ -58,7 +67,7 @@ FIXNUM seg_size = SEG_SIZE;
 
 /* A new segment of nodes is added if fewer than freed_threshold nodes are
    freed in one GC run */
-#define freed_threshold ((long int)(seg_size * 0.4))
+#define freed_threshold ((size_t)(seg_size * 0.4))
 
 NODE *free_list = NIL;                /* global ptr to free node list */
 struct segment *segment_list = NULL;  /* global ptr to segment list */
@@ -97,6 +106,10 @@ int mark_gen_gc;
 #define GC_TWOBYTE 1 /* Use 2-byte stack offset in mark phase */
 #endif
 
+#ifdef SERIALIZE_OBJECTS
+logo_node_id_t next_node_id = 0;
+#endif
+
 #ifdef GC_DEBUG
 long int num_examined, num_visited;
 #endif
@@ -123,6 +136,8 @@ BOOLEAN addseg(void) {
             newseg->nodes[p].next = free_list;
             free_list = &newseg->nodes[p];
 	    settype(&newseg->nodes[p], NTFREE);
+		POISON_NODE(&newseg->nodes[p]);
+
 	}
 	return 1;
     } else
@@ -140,18 +155,18 @@ BOOLEAN addseg(void) {
 #define VALID_PTR(x)    (valid_pointer(x))
 #endif
 
-BOOLEAN valid_pointer (volatile NODE *ptr_val) {
+BOOLEAN valid_pointer ( NODE *ptr_val) {
     struct segment* current_seg;
-    unsigned long int ptr = (unsigned long int)ptr_val;
+    size_t ptr = (size_t)ptr_val;
     FIXNUM size;
    
     if (ptr_val == NIL) return 0;
     for (current_seg = segment_list; current_seg != NULL;
 		current_seg = current_seg->next) {
 	size = current_seg->size;
-	if ((ptr >= (unsigned long int)&current_seg->nodes[0]) &&
-	    (ptr <= (unsigned long int)&current_seg->nodes[size-1]) &&
-	    ((ptr - (unsigned long int)&current_seg->nodes[0])%
+	if ((ptr >= (size_t)&current_seg->nodes[0]) &&
+	    (ptr <= (size_t)&current_seg->nodes[size-1]) &&
+	    ((ptr - (size_t)&current_seg->nodes[0])%
 	                 (sizeof(struct logo_node)) == 0))
 	    return (ptr_val->node_type != NTFREE);
     }
@@ -249,7 +264,11 @@ NODE *newnode(NODETYPES type) {
 	do_gc(FALSE);
     }
     if (newnd != NIL) {
+	UNPOISON_NODE(newnd);
 	free_list = newnd->next;
+#ifdef SERIALIZE_OBJECTS
+	newnd->id = next_node_id++;
+#endif
 	newnd->n_car = NIL;
 	newnd->n_cdr = NIL;
 	newnd->n_obj = NIL;
@@ -465,9 +484,110 @@ no_mark:
     }
 }
 
-void gc(BOOLEAN no_error) {
+void __attribute__((no_sanitize_address)) mark_stack( NODE** top){
+    /* Check Stack for NODE pointers */
+     NODE** top_stack;
+	 NODE** tmp_ptr;
+
+#ifdef __SANITIZE_ADDRESS__
+	 void* fake_stack = __asan_get_current_fake_stack();
+	 void* fake_frame_beg;
+	 void* fake_frame_end;
+	 NODE** fake_ptr;
+	 NODE** real_ptr;
+	real_ptr = (NODE**)__asan_addr_is_in_fake_stack(
+			__asan_get_current_fake_stack(), 
+			(void*)top, NULL, NULL
+		);
+	top_stack = real_ptr ? real_ptr : top;
+#else
+    top_stack = top; /*GC*/
+#endif
+
+	// printf("top %llx bottom %llx\n", top_stack, bottom_stack);
+    if (top_stack < bottom_stack) { /* check direction stack grows */
+	for (tmp_ptr = top_stack; tmp_ptr <= bottom_stack; 
+#if defined(GC_TWOBYTE)
+	     tmp_ptr = (NODE **)(((unsigned long int)tmp_ptr)+2)
+#else
+	     tmp_ptr++
+#endif
+	     ) {
+// Under ASAN stack frames may be allocated on the heap and require an
+// extra level of indirection to access stack variables. The real stack
+// frame only contains a pointer to the fake frame.
+#ifdef __SANITIZE_ADDRESS__
+		real_ptr = __asan_addr_is_in_fake_stack(
+			fake_stack, (void*)*tmp_ptr, (void*)&fake_frame_beg, 
+			(void*)&fake_frame_end
+		);
+		if (real_ptr) {
+			// Pointer to fake stack frame
+			for (fake_ptr = (NODE **)fake_frame_beg;
+				fake_ptr < (NODE **)fake_frame_end;
+				fake_ptr++) 
+			{
+				// Pointer on fake stack
+				if (valid_pointer(*fake_ptr)) {
+					mark(*fake_ptr);
+				}
+			}
+		}
+		else {
+			// Pointer on real stack
+			if (valid_pointer(*tmp_ptr)) {
+				mark(*tmp_ptr);
+			}
+		}
+#else
+		if (valid_pointer(*tmp_ptr)) {
+		    mark(*tmp_ptr);
+		}
+#endif
+	}
+    } else {
+	for (tmp_ptr = top_stack; tmp_ptr >= bottom_stack; 
+#if defined(GC_TWOBYTE)
+	     tmp_ptr = (NODE **)(((unsigned long int)tmp_ptr)-2)
+#else
+		tmp_ptr--
+#endif
+	     ) {
+#ifdef __SANITIZE_ADDRESS__
+		real_ptr = __asan_addr_is_in_fake_stack(
+			fake_stack, (void*)*tmp_ptr, (void*)&fake_frame_beg, 
+			(void*)&fake_frame_end
+		);
+		if (real_ptr) {
+			// Pointer to fake stack frame
+			// fake stack always grows this way
+			for (fake_ptr = (NODE **)fake_frame_beg;
+				fake_ptr < (NODE **)fake_frame_end;
+				fake_ptr++) 
+			{
+				// Pointer on fake stack
+				if (valid_pointer(*fake_ptr)) {
+					mark(*fake_ptr);
+				}
+			}
+		}
+		else {
+			// Pointer on real stack
+			if (valid_pointer(*tmp_ptr)) {
+				mark(*tmp_ptr);
+			}
+		}
+#else
+		if (valid_pointer(*tmp_ptr)) {
+		    mark(*tmp_ptr);
+		}
+#endif
+	}
+    }
+}
+
+void gc (BOOLEAN no_error)  {
     NODE *top;
-    NODE **top_stack;
     NODE *nd, *tmpnd;
     long int num_freed = 0;
     NODE **tmp_ptr, **prev;
@@ -492,8 +612,6 @@ void gc(BOOLEAN no_error) {
 
     if (check_throwing)
         return;
-
-    top_stack = &top;
 
     mark_gen_gc = gen_gc = (no_error ? max_gen : next_gen_gc);
 
@@ -601,33 +719,7 @@ re_mark:
     num_examined = 0;
 #endif
 
-    /* Check Stack for NODE pointers */
-
-    if (top_stack < bottom_stack) { /* check direction stack grows */
-	for (tmp_ptr = top_stack; tmp_ptr <= bottom_stack; 
-#if defined(GC_TWOBYTE)
-	     tmp_ptr = (NODE **)(((unsigned long int)tmp_ptr)+2)
-#else
-	     tmp_ptr++
-#endif
-	     ) {
-		if (valid_pointer(*tmp_ptr)) {
-		    mark(*tmp_ptr);
-		}
-	}
-    } else {
-	for (tmp_ptr = top_stack; tmp_ptr >= bottom_stack; 
-#if defined(GC_TWOBYTE)
-	     tmp_ptr = (NODE **)(((unsigned long int)tmp_ptr)-2)
-#else
-	     tmp_ptr--
-#endif
-	     ) {
-		if (valid_pointer(*tmp_ptr)) {
-		    mark(*tmp_ptr);
-		}
-	}
-    }
+mark_stack(&top);
 
 #ifdef GC_DEBUG
     fprintf(DEBUGSTREAM, "stack %ld + ", num_examined); fflush(DEBUGSTREAM);
@@ -696,6 +788,8 @@ re_mark:
     }
 
     /* Begin Sweep Phase */
+	// For deep debugging
+	// goto skip_sweep;
    	
     for (loop = gen_gc; loop >= 0; loop--) {
 	tmp_ptr = &generation[loop];
@@ -791,7 +885,8 @@ re_mark:
 		settype (nd, NTFREE);
 	 	nd->next = free_list;
 	 	free_list = nd;
-	    }
+		POISON_NODE(nd);
+	 }
 	}
         clean_oldyoungs();
 #ifdef GC_DEBUG
@@ -811,6 +906,7 @@ re_mark:
     else
 	next_gen_gc = 0;
 
+skip_sweep:
     if (num_freed < freed_threshold) {
 	if (!addseg() && num_freed < 50 && gen_gc == max_gen && !no_error) {
 	    err_logo(OUT_OF_MEM, NIL);
@@ -855,6 +951,7 @@ void fill_reserve_tank(void) {
 
     while (--i >= 0) {	/* make pairs not in any generation */
 	if ((newnd = free_list) == NIL) break;
+	UNPOISON_NODE(newnd);
 	free_list = newnd->next;
 	settype(newnd, CONS);
 	newnd->n_car = NIL;
@@ -881,3 +978,129 @@ void use_reserve_tank(void) {
 void check_reserve_tank(void) {
     if (reserve_tank == NIL) fill_reserve_tank();
 }
+
+#ifdef __SANITIZE_ADDRESS__
+NODE *lasanstatus(NODE *args) {
+    return TrueName();
+}
+
+/*
+ * Diagnostic primitive .asanfakestackgc.
+ *
+ * ASAN may move local C variables into heap-backed "fake stack" frames.
+ * The array held[] below contains pointers to Logo NODEs.  Normally these
+ * pointers could keep the NODEs alive by appearing on the real C stack;
+ * with ASAN, mark_stack() must find and scan the fake frame instead.
+ *
+ * This routine first proves that held[] is entirely inside one ASAN fake
+ * frame.  It then allocates 16 CONS nodes, stores them only in held[], and
+ * runs a full GC.  The return value is the number of those 16 nodes that
+ * survived.  A setup-valid result of less than 16 exposes missed fake-frame
+ * roots.  The special negative values mean:
+ *
+ *   -1  not built with ASAN
+ *   -2  fake-stack setup failed
+ *   -3  GC did not run or overflowed
+ *   -4  unable to allocate 16 free nodes
+ */
+__attribute__((noinline)) NODE *lasanfakestackgc(NODE *args) {
+    /* The only intended GC roots for the test nodes are held[] below. */
+    NODE * volatile held[16];
+    void *fake_stack;
+    void *beg0 = NULL;
+    void *end0 = NULL;
+    void *beg15 = NULL;
+    void *end15 = NULL;
+    void *real0;
+    void *real15;
+    char *first_slot;
+    char *last_slot;
+    NODE *nd;
+    FIXNUM free_count;
+    long int gc_before;
+    int i;
+    int survivors = 0;
+
+    /* Find ASAN's fake-stack handle for this thread. */
+    fake_stack = __asan_get_current_fake_stack();
+    /* -2: ASAN is active but this thread has no fake stack handle. */
+    if (fake_stack == NULL)
+        return make_intnode(-2L);
+
+    for (i = 0; i < 16; i++)
+        held[i] = NIL;
+
+    /*
+     * Check both ends of held[].  ASAN must report the same fake frame for
+     * both endpoints, and the frame boundaries must contain every holder.
+     */
+    real0 = __asan_addr_is_in_fake_stack(fake_stack,
+                                        (void *)&held[0],
+                                        &beg0, &end0);
+    real15 = __asan_addr_is_in_fake_stack(fake_stack,
+                                         (void *)&held[15],
+                                         &beg15, &end15);
+
+    /* -2: endpoints do not map to the same fake frame containing held[]. */
+    if (real0 == NULL || real15 == NULL || beg0 != beg15 || end0 != end15)
+        return make_intnode(-2L);
+
+    first_slot = (char *)&held[0];
+    last_slot = (char *)&held[15] + sizeof(held[15]);
+    /* -2: held[] is not wholly contained by the returned fake frame. */
+    if (first_slot < (char *)beg0 || last_slot > (char *)end0)
+        return make_intnode(-2L);
+
+    /* Make sure the segment/segments can supply 16 free NODE objects. */
+    free_count = 0;
+    for (nd = free_list, i = 0; nd != NIL && i < 16; nd = nd->next, i++)
+        free_count++;
+
+	/* Grow free_list until free_count >= 16 */
+    if (free_count < 16) {
+        for (i = 0; i < 16 && free_count < 16; i++) {
+            /* -4: addseg() could not allocate another NODE segment. */
+            if (!addseg())
+                return make_intnode(-4L);
+            free_count = 0;
+            nd = free_list;
+            while (nd != NIL && free_count < 16) {
+                free_count++;
+                nd = nd->next;
+            }
+        }
+    }
+
+    /* -4: the segment(s) still do not contain 16 free NODEs. */
+    if (free_count < 16)
+        return make_intnode(-4L);
+
+    /* Allocate the 16 nodes and place only held[] pointers to them. */
+    for (i = 0; i < 16; i++) {
+        held[i] = newnode(CONS);
+        /* -4: allocation failed before all 16 test NODEs existed. */
+        if (held[i] == NIL)
+            return make_intnode(-4L);
+        held[i]->n_car = NIL;
+        held[i]->n_cdr = NIL;
+        held[i]->n_obj = NIL;
+    }
+
+    /* Force a full collection and count the nodes still reachable through held[]. */
+    gc_before = current_gc;
+    do_gc(TRUE);
+
+    /* -3: GC overflowed or did not advance, so the survivor count is not meaningful. */
+    if (gc_overflow_flag || current_gc == gc_before)
+        return make_intnode(-3L);
+
+	/* Count survivors */
+    for (i = 0; i < 16; i++) {
+        if (held[i] != NIL && nodetype(held[i]) == CONS)
+            survivors++;
+    }
+
+    /* 0 through 16: number of isolated NODEs that survived the full GC. */
+    return make_intnode((FIXNUM)survivors);
+}
+#endif

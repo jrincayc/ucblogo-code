@@ -17,9 +17,11 @@ MAKE "Tests.MemMgr [
   ;list tests here
   Tests.MemMgr.LongList
   Tests.MemMgr.Garbage
+  Tests.MemMgr.FakeStackGc
+  Tests.MemMgr.LogoGlobalControl
  ]
 
-;; Test Suite setup procedure, main entry 
+;; Test Suite setup procedure, main entry
 ;; point for all tests in this suite
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
@@ -82,5 +84,27 @@ to Tests.MemMgr.Garbage
               [EQUAL? count :b 20000]
               [EQUAL? :j 20000]
               [EQUAL? :step 21000])
+end
+
+to Tests.MemMgr.FakeStackGc
+  IFELSE PRIMITIVEP ".ASANSTATUS [
+    IFELSE PRIMITIVEP ".ASANFAKESTACKGC [
+      IFELSE .ASANSTATUS [
+        OUTPUT EQUAL? .ASANFAKESTACKGC 16
+      ] [
+        OUTPUT FALSE
+      ]
+    ] [
+      OUTPUT FALSE
+    ]
+  ] [
+    OUTPUT NOT PRIMITIVEP ".ASANFAKESTACKGC
+  ]
+end
+
+to Tests.MemMgr.LogoGlobalControl
+  MAKE "asanGcControl [survivor]
+  GC
+  OUTPUT EQUAL? :asanGcControl [survivor]
 end
 
