@@ -40,8 +40,6 @@ jobs:
         ${{ matrix.wx_version }}
         libnotify-dev
         python3-pil=${{ env.PYTHON3_PIL_VERSION }}
-        x11-apps
-        x11-utils
         xauth
         xvfb
     - name: Build Logo
@@ -73,9 +71,9 @@ jobs:
       timeout-minutes: 3
       env:
         LOGOLIB: ${{ github.workspace }}/logolib
-        TMPDIR: ${{ github.workspace }}/reports/wx-smoke
-      run: |
-        python3 -u tests/native/wx_smoke.py "$GITHUB_WORKSPACE/ucblogo" "$TMPDIR"
+      run: >
+        xvfb-run -a -s "-screen 0 1024x768x24"
+        python3 tests/native/wx_smoke.py ./ucblogo reports/wx-smoke
     - name: Archive Test Results
       if: always()
       uses: actions/upload-artifact@v4
