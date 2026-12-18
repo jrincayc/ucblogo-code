@@ -1,0 +1,38 @@
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;;                                        ;;
+;;             BERKELEY LOGO              ;;
+;;             Turtle Unit Tests          ;;
+;;                                        ;;
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+
+InstallSuite [Turtle] [Tests.Turtle.Setup]
+
+
+MAKE "Tests.Turtle [
+  Tests.Turtle.ForwardBackward
+  Tests.Turtle.ClearScreen
+ ]
+
+
+to Tests.Turtle.Setup
+  RunTests :Tests.Turtle
+end
+
+
+to Tests.Turtle.ForwardBackward
+  (local "before)
+  make "before pos
+  fd 10
+  back 10
+  output equal? pos :before
+end
+
+
+to Tests.Turtle.ClearScreen
+  fd 10
+  rt 30
+  cs
+  output (AND [equal? pos [0 0]]
+              [equal? heading 0])
+end

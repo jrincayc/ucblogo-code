@@ -97,6 +97,10 @@ void internal_hideturtle(void);
 
 int max_palette_slot = 0;
 
+/* Headroom safe_to_save() keeps free in the record buffer.  A backend whose
+   GR_SIZE is not larger than this (nographics.h: 1) cannot record at all. */
+#define GR_SLACK 300
+
 char record_buffer[GR_SIZE];
 char *record = 0;
 FIXNUM record_index = 0;
@@ -149,6 +153,16 @@ void draw_turtle(void) {
     // See: http://trac.wxwidgets.org/ticket/18050
     //
     // So, drawing the turtle is handled manually at the wx level.
+    return;
+#endif
+
+#if GR_SIZE <= GR_SLACK
+    // No real graphics backend (headless/nographics build): there is no
+    // turtle icon to actually draw, and the recursive forward(-1)/
+    // forward(1) calls below (used elsewhere to erase/redraw the turtle
+    // shape) serve no purpose here -- they only risk unbounded recursion
+    // through forward() once turtle_shown becomes true. Mirror the
+    // HAVE_WX early-out above.
     return;
 #endif
 
@@ -763,6 +777,10 @@ void cs_helper(int centerp) {
         turtle_shown = TRUE;
     }
     draw_turtle();
+#if GR_SIZE <= GR_SLACK
+    done_drawing;
+    return;
+#endif
     save_pen(&orig_pen);
     p_info_x(orig_pen) = g_round(screen_x_coord);
     p_info_y(orig_pen) = g_round(screen_y_coord);
@@ -1669,6 +1687,19 @@ NODE *lprinttext(NODE *args) {
 BOOLEAN safe_to_save(void) {
     char *newbuf;
 
+#if GR_SIZE <= GR_SLACK
+    // No real graphics backend (headless/nographics build): nographics.h
+    // defines GR_SIZE as 1, so record_buffer (declared as
+    // char record_buffer[GR_SIZE]) is a single byte -- yet the code below
+    // unconditionally writes a full pointer into it on the very first
+    // call, corrupting whatever global follows record_buffer in memory
+    // (observed: silently stomps AllowGetSet, causing an unrelated crash
+    // on a later, seemingly unrelated primitive lookup). There is no
+    // window to redraw in a headless build anyway, so there is nothing
+    // to gain from recording draw operations here.
+    return FALSE;
+#endif
+
     if (!refresh_p || drawing_turtle) return FALSE;
     if (record == 0) {	/* first time */
 	record = record_buffer;
@@ -1676,7 +1707,7 @@ BOOLEAN safe_to_save(void) {
 	record_index = One;
 	return TRUE;
     }
-    if (record_index < (GR_SIZE - 300)) return TRUE;	/* room here */
+    if (record_index < (GR_SIZE - GR_SLACK)) return TRUE;	/* room here */
     if (*(char **)(record) != 0) {    /* already allocated next one */
 	*(record + record_index) = NEXTBUFFER;
 	record = *(char **)(record);
