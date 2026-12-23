@@ -242,12 +242,18 @@ NODE *reverse(NODE *list) {
 /* nondestructive append */
 NODE *append(NODE *a, NODE *b) {
     if (a == NIL) return b;
+	if (!is_list(a)) {
+		a = cons(a, NIL);
+	}
     return cons(car(a), append(cdr(a), b));
 }
 
 /* nondestructive flatten */
 NODE *flatten(NODE *a) {
     if (a == NIL) return NIL;
+	if (!is_list(a)) {
+		a = cons(a, NIL);
+	}
     return append(car(a), flatten(cdr(a)));
 }
 
