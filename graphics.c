@@ -2241,6 +2241,9 @@ NODE *lepspict(NODE *args) {
 		    screen_left, screen_top, screen_right, screen_top,
 		    screen_right, screen_bottom, screen_left, screen_bottom);
 	fprintf(fp, " closepath fill grestore\n");
+	/* The record omits an initial pen color of 7, see cs_helper(). */
+	rgbprint(fp, 7);
+	fprintf(fp, " setrgbcolor\n");
 
 	fprintf(fp, "%d %d moveto\n", screen_x_center, screen_y_center);
 
