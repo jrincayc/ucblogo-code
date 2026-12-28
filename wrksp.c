@@ -645,7 +645,7 @@ NODE *llocal(NODE *args) {
 	    arg = intern(arg);
 	    setcar(args, arg); /* local [a b] faster next time */
 	    if (not_local(arg,var_stack)) {
-		push(arg, var_stack);
+		logo_push(arg, var_stack);
 		if (flag__caseobj(arg, IS_LOCAL_VALUE))
 		    settype(var_stack, LOCALSAVE);
 		setobject(var_stack, valnode__caseobj(arg));
@@ -968,10 +968,10 @@ NODE *lcontents(NODE *args) {
     ret = cons(get_plistcontents(), NIL);
 
     contents_list_type = c_VARS;
-    push(get_special_contents(ACCESSIBLE, NORMAL), ret);
+    logo_push(get_special_contents(ACCESSIBLE, NORMAL), ret);
 
     contents_list_type = c_PROCS;
-    push(get_special_contents(ACCESSIBLE, NORMAL), ret);
+    logo_push(get_special_contents(ACCESSIBLE, NORMAL), ret);
 
     cnt_list = NIL;
     return(ret);
@@ -986,10 +986,10 @@ NODE *lburied(NODE *args) {
     ret = cons(get_plistcontents(), NIL);
 
     contents_list_type = c_VARS;
-    push(get_special_contents(INHERITED, ANCESTRY), ret);
+    logo_push(get_special_contents(INHERITED, ANCESTRY), ret);
 
     contents_list_type = c_PROCS;
-    push(get_special_contents(INHERITED, ANCESTRY), ret);
+    logo_push(get_special_contents(INHERITED, ANCESTRY), ret);
 
     cnt_list = NIL;
     return(ret);
@@ -1004,10 +1004,10 @@ NODE *ltraced(NODE *args) {
     ret = cons(get_plistcontents(), NIL);
 
     contents_list_type = c_VARS;
-    push(get_special_contents(INHERITED, ANCESTRY), ret); /* not sure: INHERITED? */
+    logo_push(get_special_contents(INHERITED, ANCESTRY), ret); /* not sure: INHERITED? */
 
     contents_list_type = c_PROCS;
-    push(get_special_contents(INHERITED, ANCESTRY), ret); /* not sure: INHERITED? */
+    logo_push(get_special_contents(INHERITED, ANCESTRY), ret); /* not sure: INHERITED? */
 
     cnt_list = NIL;
     return(ret);
@@ -1022,10 +1022,10 @@ NODE *lstepped(NODE *args) {
     ret = cons(get_plistcontents(), NIL);
 
     contents_list_type = c_VARS;
-    push(get_special_contents(INHERITED, ANCESTRY), ret); /* not sure: INHERITED? */
+    logo_push(get_special_contents(INHERITED, ANCESTRY), ret); /* not sure: INHERITED? */
 
     contents_list_type = c_PROCS;
-    push(get_special_contents(INHERITED, ANCESTRY), ret); /* not sure: INHERITED? */
+    logo_push(get_special_contents(INHERITED, ANCESTRY), ret); /* not sure: INHERITED? */
 
     cnt_list = NIL;
     return(ret);
@@ -1075,10 +1075,10 @@ NODE *lcontents(NODE *args) {
     ret = cons(get_contents(), NIL);
 
     contents_list_type = c_VARS;
-    push(get_contents(), ret);
+    logo_push(get_contents(), ret);
 
     contents_list_type = c_PROCS;
-    push(get_contents(), ret);
+    logo_push(get_contents(), ret);
 
     cnt_list = NIL;
     return(ret);
@@ -1093,10 +1093,10 @@ NODE *lburied(NODE *args) {
     ret = cons(get_contents(), NIL);
 
     contents_list_type = c_VARS;
-    push(get_contents(), ret);
+    logo_push(get_contents(), ret);
 
     contents_list_type = c_PROCS;
-    push(get_contents(), ret);
+    logo_push(get_contents(), ret);
 
     cnt_list = NIL;
     return(ret);
@@ -1111,10 +1111,10 @@ NODE *ltraced(NODE *args) {
     ret = cons(get_contents(), NIL);
 
     contents_list_type = c_VARS;
-    push(get_contents(), ret);
+    logo_push(get_contents(), ret);
 
     contents_list_type = c_PROCSnPRIMS;
-    push(get_contents(), ret);
+    logo_push(get_contents(), ret);
 
     cnt_list = NIL;
     return(ret);
@@ -1129,10 +1129,10 @@ NODE *lstepped(NODE *args) {
     ret = cons(get_contents(), NIL);
 
     contents_list_type = c_VARS;
-    push(get_contents(), ret);
+    logo_push(get_contents(), ret);
 
     contents_list_type = c_PROCS;
-    push(get_contents(), ret);
+    logo_push(get_contents(), ret);
 
     cnt_list = NIL;
     return(ret);

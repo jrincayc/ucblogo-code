@@ -248,7 +248,7 @@ NODE *paren_expr(NODE **expr, BOOLEAN inparen) {
     // get the first element in the expression,
     // and pop if off the stack
     first = car(*expr);
-    pop(*expr);
+    logo_pop(*expr);
     if (nodetype(first) == CASEOBJ && !numberp(first)) {
 	if (first == Left_Paren) {
 	    tree = paren_expr(expr, TRUE);
@@ -258,12 +258,12 @@ NODE *paren_expr(NODE **expr, BOOLEAN inparen) {
 	    else if (car(*expr) != Right_Paren) {   /* throw the rest away */
 		int parens;
 
-		for (parens = 0; *expr; pop(*expr)) {
+		for (parens = 0; *expr; logo_pop(*expr)) {
 		    if (car(*expr) == Left_Paren)
 			parens++;
 		    else if (car(*expr) == Right_Paren)
 			if (parens-- == 0) {
-			    pop(*expr);
+			    logo_pop(*expr);
 			    break;
 			}
 		}
@@ -279,21 +279,21 @@ NODE *paren_expr(NODE **expr, BOOLEAN inparen) {
 		    err_logo(TOO_MUCH, first);
 	    }
 	    else
-		pop(*expr);
+		logo_pop(*expr);
 	    retval = tree;
 	} else if (first == Right_Paren) {
 	    err_logo(UNEXPECTED_PAREN, NIL);
-	    if (inparen) push(first, *expr);
+	    if (inparen) logo_push(first, *expr);
 	    retval = NIL;
 	} else if (first == Minus_Sign) {
-	    push(Minus_Tight, *expr);
+	    logo_push(Minus_Tight, *expr);
 	    retval = paren_infix(make_intnode((FIXNUM) 0), expr, -1, inparen);
 	} else {	/* it must be a procedure */
 	    check_library(first);
 	    pproc = procnode__caseobj(first);
 	    if (pproc == UNDEFINED) {
 		if (missing_space(first)) {
-		    push(missing_numeric, *expr);
+		    logo_push(missing_numeric, *expr);
 		    first = missing_alphabetic;
 		    pproc = procnode__caseobj(first);
 		    retval = gather_args(first, pproc, expr, inparen, ifnode);
@@ -472,7 +472,7 @@ NODE *paren_infix(NODE *left_arg, NODE **rest, int old_pri, BOOLEAN inparen) {
     if (*rest == NIL || !(pri = priority(infix_proc = car(*rest)))
 		     || pri <= old_pri) 
 	return left_arg;
-    pop(*rest);
+    logo_pop(*rest);
     retval = paren_expr(rest, inparen);
     retval = paren_infix(retval, rest, pri, inparen);
     retval = cons_list(0,infix_proc, left_arg, retval, END_OF_LIST);

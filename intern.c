@@ -84,7 +84,7 @@ NODE *make_instance(NODE *casend, NODE *lownd) {
 
     obj = make_object(lownd, UNDEFINED, UNBOUND, NIL, casend);
     hashind = hash(getstrptr(lownd), getstrlen(lownd));
-    push(obj,(hash_table[hashind]));
+    logo_push(obj,(hash_table[hashind]));
     return car(caselist__object(obj));
 }
 

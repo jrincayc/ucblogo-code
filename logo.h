@@ -485,8 +485,8 @@ struct segment {
 #define clearflag__object(c,f) ((obflags__object(c))->n_int &= ~(f))
 #define is_macro(c) (flag__caseobj(c, PROC_MACRO))
 
-#define push(obj, stack)    stack = cons(obj, stack)
-#define pop(stack)	    stack = cdr(stack)
+#define logo_push(obj, stack)  stack = cons(obj, stack)
+#define logo_pop(stack)        stack = cdr(stack)
 
 /* evaluator labels, needed by macros in other files */
 /* (Put the commonly used ones first.) */

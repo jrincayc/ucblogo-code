@@ -231,7 +231,7 @@ NODE *lopen(NODE *arg, char *mode) {
     if (find_file(arg, FALSE) != NULL)
 	err_logo(ALREADY_OPEN_ERROR, arg);
     else if ((tmp = open_file(arg, mode)) != NULL) {
-	push(arg, file_list);
+	logo_push(arg, file_list);
 	file_list->n_obj = (NODE *)tmp;
     } else if (!is_list(arg)) {
 	// Normal variant (I.E. not print to string)
