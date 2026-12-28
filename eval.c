@@ -112,13 +112,13 @@ void debprintline(int line, char *name) {
 #if DEB_STACK
 NODE *restname, *restline;
 #define save(register) (    debprint2("saving " #register " = %s ", register), \
-			    push(register, stack), \
-			    push(make_intnode(__LINE__), stack), \
+			    logo_push(register, stack), \
+			    logo_push(make_intnode(__LINE__), stack), \
 			    debprint2(" at line %s\n", car(stack)), \
-			    push(make_static_strnode(#register), stack) )
-#define restore(register) ( restname = car(stack), pop(stack), \
-			    restline = car(stack), pop(stack), \
-			    register = car(stack), pop(stack), \
+			    logo_push(make_static_strnode(#register), stack) )
+#define restore(register) ( restname = car(stack), logo_pop(stack), \
+			    restline = car(stack), logo_pop(stack), \
+			    register = car(stack), logo_pop(stack), \
 			    ( (strcmp(getstrptr(restname), #register)) ? (\
 				debprint2("*** Restoring " #register " but saved %s",\
 					 restname), \
@@ -129,12 +129,12 @@ NODE *restname, *restline;
 #define save2(reg1,reg2) (  save(reg1), save(reg2)  )
 #define restore2(reg1,reg2) ( restore(reg2), restore(reg1) )
 #else
-#define save(register)	    push(register, stack)
-#define restore(register)   (register = car(stack), pop(stack))
+#define save(register)	    logo_push(register, stack)
+#define restore(register)   (register = car(stack), logo_pop(stack))
 
-#define save2(reg1,reg2)    (push(reg1,stack),stack->n_obj=reg2)
+#define save2(reg1,reg2)    (logo_push(reg1,stack),stack->n_obj=reg2)
 #define restore2(reg1,reg2) (reg2 = getobject(stack), \
-			     reg1 = car(stack), pop(stack))
+			     reg1 = car(stack), logo_pop(stack))
 #endif
 
 /* saving and restoring FIXNUMs rather than NODEs */
@@ -254,7 +254,7 @@ NODE *flatten(NODE *a) {
 /* Reset the var stack to the previous place holder.
  */
 void reset_args(NODE *old_stack) {
-    for (; var_stack != old_stack; pop(var_stack)) {
+    for (; var_stack != old_stack; logo_pop(var_stack)) {
 	if (nodetype(var_stack) & NT_LOCAL)
 	    setflag__caseobj(car(var_stack), IS_LOCAL_VALUE);
 	else
@@ -291,7 +291,7 @@ NODE *deep_copy(NODE *expresn) {
 int in_eval_save = 0;
 
 void eval_save() {
-    push(NIL, stack);
+    logo_push(NIL, stack);
     int_during_gc = 0;
     in_eval_save = 1;
     settype(stack, STACK);
@@ -311,7 +311,7 @@ void eval_restore() {
     int_during_gc = 0;
     in_eval_save = 1;
     memcpy(&regs, car(stack), sizeof(regs));
-    pop(stack);
+    logo_pop(stack);
     in_eval_save = 0;
     if (int_during_gc != 0) {
 	delayed_int();
@@ -505,8 +505,8 @@ accumulate_arg:
     }
 after_const_arg:
     if (stopping_flag == THROWING) goto eval_args_done;
-    push(val, argl);
-    pop(unev);
+    logo_push(val, argl);
+    logo_pop(unev);
     goto eval_arg_loop;
 
 eval_args_done:
@@ -728,7 +728,7 @@ lambda_apply:
 		arg = UNBOUND;
 	    if (nodetype(parm) == CASEOBJ) {
 		if (not_local(parm,vsp)) {
-		    push(parm, var_stack);
+		    logo_push(parm, var_stack);
 		    if (flag__caseobj(parm, IS_LOCAL_VALUE))
 			settype(var_stack, LOCALSAVE);
 		    var_stack->n_obj = valnode__caseobj(parm);
@@ -741,7 +741,7 @@ lambda_apply:
 	    } else if (nodetype(parm) == CONS) {
 		/* parm is optional or rest */
 		if (not_local(car(parm),vsp)) {
-		    push(car(parm), var_stack);
+		    logo_push(car(parm), var_stack);
 		    if (flag__caseobj(car(parm), IS_LOCAL_VALUE))
 			settype(var_stack, LOCALSAVE);
 		    var_stack->n_obj = valnode__caseobj(car(parm));
@@ -751,12 +751,12 @@ lambda_apply:
 		if (cdr(parm) == NIL) {		    /* parm is rest */
 		    setvalnode__caseobj(car(parm), argl);
 		    if (tracing) {
-			if (argl != NIL) pop(argl);
+			if (argl != NIL) logo_pop(argl);
 			while (argl != NIL) {
 			    arg = car(argl);
 			    print_node(writestream, maybe_quote(arg));
 			    print_space(writestream);
-			    pop(argl);
+			    logo_pop(argl);
 			}
 		    } else argl = NIL;
 		    break;
@@ -781,7 +781,7 @@ lambda_apply:
 		    unev = tree__tree(list);
 		    val = UNBOUND;
 		    expresn = car(unev);
-		    pop(unev);
+		    logo_pop(unev);
 		    if (unev != NIL) {
 			err_logo(BAD_DEFAULT, parm);
 			val = UNBOUND;
@@ -835,7 +835,7 @@ set_args_continue:
 		}
 		setvalnode__caseobj(car(parm), arg);
 	    }
-	    if (argl != NIL) pop(argl);
+	    if (argl != NIL) logo_pop(argl);
     }
     if (argl != NIL) {
 	err_logo(TOO_MUCH, fun);
@@ -911,7 +911,7 @@ eval_sequence:
 	    make_tree_from_body(bodylist__procnode(proc));
 	    unev = tree__tree(bodylist__procnode(proc));
 	    while (--linenum >= 0) {
-		do pop(unev);
+		do logo_pop(unev);
 		while (unev != NIL && nodetype(unev) != LINE);
 	    }
 	}
@@ -926,7 +926,7 @@ nofix:	this_line = unparsed__line(unev);
 	}
     }
     expresn = car(unev);
-    pop(unev);
+    logo_pop(unev);
     if (expresn != NIL &&
         is_list(expresn) && (is_tailform(procnode__caseobj(car(expresn))))) {
       i = (int)getprimpri(procnode__caseobj(car(expresn)));
@@ -1298,7 +1298,7 @@ catch_continuation:
     list = cdr(val);
     catch_tag = car(val);
     if (isName(catch_tag, Name_error)) {
-	push(Erract, var_stack);
+	logo_push(Erract, var_stack);
 	if (flag__caseobj(Erract, IS_LOCAL_VALUE))
 	    settype(var_stack, LOCALSAVE);
 	var_stack->n_obj = valnode__caseobj(Erract);
@@ -1391,7 +1391,7 @@ goto_continuation:
 	    if (nodetype(unev) == LINE)
 		this_line = unparsed__line(unev);
 	    expresn = car(unev);
-	    pop(unev);
+	    logo_pop(unev);
 	    if (is_list (expresn) &&
 		    (isName(car(expresn), Name_tag)) &&
 		    (nodetype(cadr(expresn)) == QUOTE) &&
